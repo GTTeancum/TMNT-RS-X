@@ -1515,11 +1515,69 @@ static void stopTrail(Player* p);
 // ---- Co-op attacks: the homerun (hitting an enemy another player knocked down), the sandwich attack (two players
 // hitting an enemy between them at once) ----
 
+bool playerIsLocal(const SceneObject* o)
+{
+	if (!o || o->kind != OBJ_PLAYER)
+		return false;
+	const Player* p = (const Player*)o;
+	return !S(p) || p->playerId == S(p)->localPlayerId;
+}
+
 // (a stat for this console's own player's save only: IncrementStatForSave(CurrentSave))
 static void localStat(const Player* p, int stat, float n)
 {
-	if (p->playerId == S(p)->localPlayerId)
+	if (playerIsLocal(&p->c.obj))
 		statIncrement(stat, n);
+}
+
+// (an achievement for this console's own player's save only: UnlockAchievement(id, CurrentSave))
+static void localAchievement(const Player* p, int id)
+{
+	if (playerIsLocal(&p->c.obj))
+		achievementUnlock(id);
+}
+
+// GameInfo._stagePlayerCheerUps: how many times each character has cheered up each other one in this stage. Only a
+// story or arcade stage's reset fills it (every pair at 0): survival and How To Play keep the last stage's counts, and
+// nothing's counted until a stage has been played.
+#define CHEER_CHARACTERS 24
+static char gCheerCharacters[CHEER_CHARACTERS][32]; // (their internal names, as they come: copies, the levels' go)
+static uint8_t gCheerUps[CHEER_CHARACTERS][CHEER_CHARACTERS];
+static bool gCheerUpsReady;
+
+void playerResetCheerUps(void)
+{
+	memset(gCheerUps, 0, sizeof(gCheerUps));
+	gCheerUpsReady = true;
+}
+
+static int cheerCharacter(const Player* p)
+{
+	for (int i = 0; i < CHEER_CHARACTERS; i++) {
+		if (!gCheerCharacters[i][0])
+			snprintf(gCheerCharacters[i], sizeof(gCheerCharacters[i]), "%s", p->pf->internalName);
+		if (!strcmp(gCheerCharacters[i], p->pf->internalName))
+			return i;
+	}
+	return -1;
+}
+
+// GameInfo.IncrementPlayerCheerUp: this 3DS's player's cheer-up done; the third of the same partner in a stage is
+// Sharing Is Caring, Casey cheering up Raphael is Getting Along
+static void cheeredUp(const Player* p, const Player* target)
+{
+	if (!gCheerUpsReady || !target || !playerIsLocal(&p->c.obj))
+		return;
+	int a = cheerCharacter(p), b = cheerCharacter(target);
+	if (a < 0 || b < 0)
+		return;
+	uint8_t* n = &gCheerUps[a][b];
+	if (*n < 255)
+		(*n)++;
+	if (*n >= 3)
+		achievementUnlock(ACH_SHARING_IS_CARING);
+	if (isCharacter(p, "Casey") && isCharacter(target, "Raphael"))
+		achievementUnlock(ACH_GETTING_ALONG);
 }
 
 // Player.StartCoopAttack: this one's call; the partner's reply once the call has stopped (the tick plays it)
@@ -2351,7 +2409,7 @@ static void stateJump(Ctx* c, int step, float dt)
 			spawnEnvFX(p, "SpeedlinesSuperJump", -0.2f, p->c.obj.flipped);
 			spawnSuperJumpFX(p);
 		} else if (p->c.vehicleType == VEHICLE_CHEAPSKATE_PLAYER) {
-			statIncrement(STAT_KICKFLIPS_ON_CHEAPSKATE, 1);
+			localStat(p, STAT_KICKFLIPS_ON_CHEAPSKATE, 1);
 		}
 		break;
 	}
@@ -3899,8 +3957,10 @@ static void stateCheerUp(Ctx* c, int step, float dt)
 				p->cheerUpFXHasPlayed = true;
 			}
 		}
-		if (ch->anim.finished)
-			changeState(c, PLAYER_STATE_IDLE); // (GameInfo.IncrementPlayerCheerUp: an achievement's count)
+		if (ch->anim.finished) {
+			cheeredUp(p, p->cheerUpTarget);
+			changeState(c, PLAYER_STATE_IDLE);
+		}
 		break;
 	}
 	case STEP_DESTRUCTOR:
@@ -3992,9 +4052,10 @@ static void stateRevive(Ctx* c, int step, float dt)
 			return;
 		}
 		if (ratio >= 1) {
-			if (p->reviveTarget) { // (message 71: it's revived; GameInfo.PerformedPlayerRevive: an achievement)
+			if (p->reviveTarget) { // (message 71: it's revived; GameInfo.PerformedPlayerRevive: Kind Brother, the reviver's)
 				Ctx tc = ctxOf(p->reviveTarget);
 				changeState(&tc, PLAYER_STATE_REVIVE_REACTION);
+				localAchievement(p, ACH_KIND_BROTHER);
 			}
 			changeState(c, PLAYER_STATE_REVIVE_RECOVERY);
 			p->reviveSuccess = true;
@@ -9353,7 +9414,7 @@ static void setComboPoints(Player* p, int value)
 	if (gSurvival) // (the survival context's manager: the Chef perk)
 		survivalOnComboPointsChanged(gSurvival, p, p->comboPoints);
 	if (p->comboPoints >= 250)
-		achievementUnlock(ACH_COWABUNGA);
+		localAchievement(p, ACH_COWABUNGA);
 	p->comboPointsExpirationTimer = gSettings.comboExpirationTime;
 	computeMovementSpeedMultiplier(p);
 	if (p->chr->kind == TCHR_KIND_KARAI)
@@ -9381,7 +9442,7 @@ static bool cvtHurt(Character* ch, Scene* s, const DamageInfo* d)
 			p->totalDamageTaken = total < 0 ? 0 : total > 999999 ? 999999 : total;
 		}
 		if (ch->state == PLAYER_STATE_TAUNT) // (still in it: the hurt state comes next)
-			achievementUnlock(ACH_COME_ON);
+			localAchievement(p, ACH_COME_ON);
 		if (playerHasStatusEffect(p, PLAYER_STATUS_ULTRA_RAD)) { // (message 143: hurt, the Ultra Rad perk is lost)
 			removeStatusEffect(p, PLAYER_STATUS_ULTRA_RAD);
 			p->radicalModeTimer = 0.0001f;

@@ -1674,6 +1674,7 @@ static bool levelLoad(Level* L, void* blob, bool objects, Scene* scenes, const A
 		sceneLoseFocus(&scenes[0]);
 		sceneRegainFocus(&scenes[0]);
 	} else {
+		playerResetCheerUps(); // (Stage.Reset's GameInfo.OnBeforeResetStage: a stage's only, not survival's or How To Play's)
 		// Stage.Init: each room loaded (its load's reset) and out of play; then Stage.Reset: each room reset and out of
 		// play again, then the first one's turn (the last one leaving again). A single room's the same: its enemies start
 		// over as it loses focus (the active ones) and as it regains it (all of them), drawing their random values each
@@ -2956,6 +2957,8 @@ static int tickLevelEnd(Scene* s, Player* pl, const Hud* mainHud, CompletionHUD*
 			if (gLastLevel && !gStory) {
 				if (gDifficulty == 2)
 					achievementUnlock(ACH_LIKE_THE_OLD_DAYS);
+				if (gPlayerCount > 1) // (PlayerManager.Players.Count: every 3DS's own)
+					achievementUnlock(ACH_CLASSIC_COUCH);
 				if (gContinuesLeft == gSettings.arcadeStartingContinueCount[gDifficulty])
 					achievementUnlock(ACH_MASTER_OF_ONE);
 			}
@@ -6178,6 +6181,7 @@ bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int di
 							gScenes[r].sessionCharacterCount = gPlayerCount;
 							if (gPlayerCount > 1)
 								gScenes[r].sessionPlayerCount = gPlayerCount;
+							gScenes[r].localPlayerId = local; // (this 3DS's player: its save's stats and achievements)
 						}
 						for (int k = 0; gStory && k < gPlayerCount; k++) { // (each hero's power level and score: its player's save's)
 							SaveHero* h = saveHero(gStorySaves[k], chars.chars[characters[k]].name);

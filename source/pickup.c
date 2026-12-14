@@ -114,9 +114,9 @@ static void applyPickupEffect(Pickup* p)
 			for (int i = 0; i < p->scene->playerCount; i++)
 				if (!charIsDead(&p->scene->players[i]->c)) {
 					healEffect(p, p->scene->players[i], D(p)->partyHealAmount);
-					eaten = true;
+					eaten |= playerIsLocal(&p->scene->players[i]->c.obj);
 				}
-			if (eaten) // (once for each player's save: the one)
+			if (eaten) // (once for each player's save: this 3DS's, its player alive)
 				statIncrement(STAT_PIZZAS_EATEN, 1);
 			break;
 		}
@@ -125,7 +125,7 @@ static void applyPickupEffect(Pickup* p)
 	case PICKUP_FLYING_PIZZA:
 		if (canPickup(p, pl)) {
 			healEffect(p, pl, D(p)->healAmount);
-			if (D(p)->kind != PICKUP_FLYING_PIZZA) // (Pizza's: FlyingPizza counts none)
+			if (D(p)->kind != PICKUP_FLYING_PIZZA && playerIsLocal(&pl->c.obj)) // (Pizza's, its eater's save: FlyingPizza counts none)
 				statIncrement(STAT_PIZZAS_EATEN, 1);
 		}
 		break;

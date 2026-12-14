@@ -523,6 +523,7 @@ static bool survLoadDimension(Hud* hud, bool first, const char** failed)
 	scene->disableCameraShake = gDisableCameraShake;
 	if (gPlayerCount > 1) // (PlayerManager's players, in the scene yet or not)
 		scene->sessionPlayerCount = gPlayerCount;
+	scene->localPlayerId = gSurvLocal; // (this 3DS's player: its save's stats and achievements)
 	gRoomsLoaded = 1;
 	AudioRandom r = { audioRandInt, audioRandFloat, scene };
 	audioSetRandom(&r);

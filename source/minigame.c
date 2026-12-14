@@ -4,6 +4,7 @@
 
 #include "achievements.h"
 #include "pickup.h"
+#include "player.h"
 #include "settings.h"
 
 enum { MINIGAME_START, MINIGAME_PLAYING, MINIGAME_END };
@@ -31,13 +32,13 @@ static void changeState(BalloonCoordinator* b, uint8_t st)
 
 // ProcessMessage(UpdateBalloonMiniGame): the count down's end starts it; a winner (or none) ends it. (MainHUD's title
 // and count down: balloonCoordinatorHUD.)
-static void onUpdate(BalloonCoordinator* b, int value)
+static void onUpdate(BalloonCoordinator* b, Scene* s, int value)
 {
 	if (value == 0 && b->state == MINIGAME_START)
 		changeState(b, MINIGAME_PLAYING);
 	else if (value <= -1) {
 		changeState(b, MINIGAME_END);
-		if (value < -1) // (a player won: its PlayerID + -100)
+		if (value < -1 && value - -100 == s->localPlayerId) // (a player won: its PlayerID + -100; Button Masher, its save's)
 			achievementUnlock(ACH_BUTTON_MASHER);
 	}
 }
@@ -67,7 +68,7 @@ static void bcTick(SceneObject* o, Scene* s, float dt)
 		if (b->localTimer < 0) {
 			b->localTimer = 1;
 			b->countDown--;
-			onUpdate(b, b->countDown);
+			onUpdate(b, s, b->countDown);
 		}
 	} else if (b->state == MINIGAME_PLAYING) {
 		if (b->localTimer > 0)
@@ -78,7 +79,7 @@ static void bcTick(SceneObject* o, Scene* s, float dt)
 				continue;
 			int value = -1;
 			if (p->deathInstigator && p->deathInstigator->kind == OBJ_PLAYER)
-				value = 0 + -100; // (its PlayerID + -100: the one player's is 0)
+				value = ((Player*)p->deathInstigator)->playerId + -100; // (its PlayerID + -100)
 			if (b->pickupPool >= 0) {
 				Vec3 at = { p->c.obj.pos.x, p->c.obj.pos.y, p->c.obj.pos.z + 80 };
 				SceneObject* prize = sceneSpawnPooled(s, b->pickupPool, at);
@@ -86,7 +87,7 @@ static void bcTick(SceneObject* o, Scene* s, float dt)
 					pickupThrow((Pickup*)prize, (Vec3){ 0, 0, gSettings.gravityAcceleration }, (Vec3){ 0, 0, 0 },
 					            (Vec3){ 0, 0, gSettings.gravityMaxSpeed });
 			}
-			onUpdate(b, value);
+			onUpdate(b, s, value);
 			break;
 		}
 	}

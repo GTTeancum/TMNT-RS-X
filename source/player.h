@@ -579,6 +579,11 @@ bool playerCameraPoint(const Player* p, float* x, float* y);
 bool playerSandwichOnlyHitsVictim(const Player* p, const Character* victim);
 // Player.HasControl: in play (alive, not waiting, not in a cutscene or celebrating).
 bool playerHasControl(const Player* p);
+// Whether the scene object is this 3DS's own player: a player's achievements and stats go to its own save only
+// (UnlockAchievement / IncrementStatForSave with its CurrentSave, which counts only when it's a local save)
+bool playerIsLocal(const SceneObject* o);
+// GameInfo.OnBeforeResetStage: the stage's cheer-up counts start over
+void playerResetCheerUps(void);
 // Player.ProcessMessage 114 (RoomExit): off along the exit's steps after its delay (delay01: this player's share of
 // the exit's random delays)
 void playerStartRoomExit(Player* p, const LvlRoomExit* exit, float delay01);

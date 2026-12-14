@@ -598,7 +598,7 @@ static void stateDeath(Breakable* b, Scene* s, int step, float dt)
 		}
 		c->localTimer = 0;
 		scenePlaySound(s, D(b)->deathSound); // (DeathSound: the exploding barrels' blast)
-		if (b->deathInstigator && b->deathInstigator->kind == OBJ_PLAYER)
+		if (playerIsLocal(b->deathInstigator)) // (the breaker's save's)
 			statIncrement(STAT_BREAKABLES_DESTROYED, 1);
 		if (D(b)->isBalloon) { // BalloonMiniGame.StateDeath: its balloon pops
 			char name[32];

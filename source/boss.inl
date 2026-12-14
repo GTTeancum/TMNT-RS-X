@@ -2600,10 +2600,10 @@ static void bossStateKO(Enemy* e, Scene* s, int step, float dt)
 		b->cleanupApplied = false;
 		b->postDeathApplied = false;
 		bossDeathChangeState(e, s, BOSS_DEATH_STAGGERING);
-		// RatKing.StateKO: beaten with Splinter playing
+		// RatKing.StateKO: beaten with Splinter playing (a local player's: INEFFECTIVE!, that player's save)
 		if (isRatKing(e))
 			for (int i = 0; i < s->playerCount; i++)
-				if (!strcmp(s->players[i]->pf->internalName, "Splinter"))
+				if (!strcmp(s->players[i]->pf->internalName, "Splinter") && playerIsLocal(&s->players[i]->c.obj))
 					achievementUnlock(ACH_INEFFECTIVE);
 		break;
 	case STEP_TICK:
