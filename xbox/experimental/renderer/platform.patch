@@ -1,0 +1,403 @@
+--- a/render/render.c
++++ b/render/render.c
+@@ -252,6 +252,14 @@
+ #endif
+     return true;
+ }
++#include "patch-plan.h"
++static const TmnPatchRect *paintPatch;
++static int paintOriginalLeft,paintOriginalArea;
++static int paintFixedStart(const Draw*d,float origin,float ax,int clipped,int step){
++    const int left=paintPatch?paintOriginalLeft:clipped;
++    const int start=fixed(origin+((float)left+0.5f-d->left)*ax/d->w);
++    return start+(int)((int64_t)(clipped-left)*step);
++}
+ #include "scanline.inl"
+ #include "target-depth.inl"
+ static void paint(const Draw*d) {
+@@ -263,8 +271,14 @@
+     float x0,y0,x1,y1;
+     bounds(d,c,q,&x0,&y0,&x1,&y1);
+     const int stride=target->logicalW,hgt=target->logicalH;
+-    const int xl=clipFrom(x0,stride),xr=clipFrom(x1,stride),yt=clipFrom(y0,hgt),yb=clipFrom(y1,hgt);
++    int xl=clipFrom(x0,stride),xr=clipFrom(x1,stride),yt=clipFrom(y0,hgt),yb=clipFrom(y1,hgt);
+     if(xl>=xr||yt>=yb)return;
++    paintOriginalLeft=xl;paintOriginalArea=(xr-xl)*(yb-yt);
++    if(paintPatch){
++        if(xl<paintPatch->l)xl=paintPatch->l;if(xr>paintPatch->r)xr=paintPatch->r;
++        if(yt<paintPatch->t)yt=paintPatch->t;if(yb>paintPatch->b)yb=paintPatch->b;
++        if(xl>=xr||yt>=yb)return;
++    }
+     if(target==top)topDirty=true;
+     const uint32_t *decoded=NULL,*pal=NULL;
+     if(t){
+@@ -334,7 +348,10 @@
+     if(t&&t->fmt==GPU_ETC1&&normal&&!custom&&all&&!weight&&va==255&&
+         !rotated&&ax==d->w&&by==d->h&&bx==0&&ay==0&&!doTest&&writeC){
+         float fx=originX+(float)xl-d->left,fy=originY+(float)yt-d->top;
+-        if(fx==floorf(fx)&&fy==floorf(fy)&&fx>=0&&fy>=0&&fx+xr-xl<=t->width&&fy+yb-yt<=t->height){
++        const int ol=paintOriginalLeft,or_=clipFrom(x1,stride),ot=clipFrom(y0,hgt),ob=clipFrom(y1,hgt);
++        const float sox=originX+(float)ol-d->left,soy=originY+(float)ot-d->top;
++        if(sox==floorf(sox)&&soy==floorf(soy)&&sox>=0&&soy>=0&&sox+or_-ol<=t->width&&soy+ob-ot<=t->height&&
++           fx==floorf(fx)&&fy==floorf(fy)&&fx>=0&&fy>=0&&fx+xr-xl<=t->width&&fy+yb-yt<=t->height){
+             unsigned ox=(unsigned)fx&~7u,oy=(unsigned)fy&~7u;
+             unsigned endx=((unsigned)fx+(unsigned)(xr-xl)+7u)&~7u;
+             unsigned endy=((unsigned)fy+(unsigned)(yb-yt)+7u)&~7u;
+@@ -363,7 +380,7 @@
+        calculated once per scanline, no float work in the pixel loop. */
+     if(t&&normal&&!custom&&all&&!weight&&!rotated&&!linear&&bx==0&&ay==0){
+         if(nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,0.0f,0.0f,va,vDepth,doTest,writeZ,writeC))return;
+-        int step=fixed(ax/d->w),start=fixed(originX+((float)xl+0.5f-d->left)*ax/d->w);
++        int step=fixed(ax/d->w),start=paintFixedStart(d,originX,ax,xl,step);
+         for(int y=yt;y<yb;y++){
+             unsigned sy=clampIndex((int)floorf(originY+((float)y+0.5f-d->top)*by/d->h),t->height);
+             unsigned row=tiledY(sy,t->width);
+@@ -415,11 +432,22 @@
+ }
+ 
+ extern void tmnxAudioServiceDuringDraw(void);
++#ifdef TMNX_WHOLE_GPU
++#include "whole.inl"
++#endif
+ void C2D_Flush(void) {
+     if(!queued)return;
+     /* Upstream may have an asynchronous sheet decode. A CPU draw needs the
+        completed bytes immediately, not only before the PICA frame submits. */
++#ifdef TMNX_WHOLE_GPU
++    const bool was=wgpu.flushing;wgpu.flushing=true;
++#endif
+     dataDecodeFinish();
++#ifdef TMNX_WHOLE_GPU
++    wgpu.flushing=was;
++    if(wflush()){queued=0;tmnxAudioServiceDuringDraw();return;}
++    if(target==top)wrecover();
++#endif
+     uint64_t begin=svcGetSystemTick();
+     for(unsigned i=0;i<queued;i++){
+         paint(&queue[i]);
+@@ -432,6 +460,9 @@
+     queue[queued++]=*d;
+ }
+ static void copyPalette(const uint8_t*src,unsigned n) {
++#ifdef TMNX_WHOLE_GPU
++    ++wgpu.palSerial;
++#endif
+     palette[0]=0; /* source index 0 is always clear */
+     for(unsigned i=1;i<256;i++)palette[i]=i<n?rgba(src[4*i],src[4*i+1],src[4*i+2],src[4*i+3]):0;
+ }
+@@ -508,22 +539,46 @@
+ void C3D_RenderTargetDelete(C3D_RenderTarget *t){
+     if(!t)return;
+     if(target==t){C2D_Flush();target=NULL;}
++#ifdef TMNX_WHOLE_GPU
++    if(t==top){wreplay();wgpu.dirtyGPU=false;}
++#endif
+     boundInvalidate(t);
+     if(top==t)top=NULL;
+     if(bottom==t)bottom=NULL;
+     framebufferBytes-=sizeof(*t)+(size_t)t->logicalW*t->logicalH*8;
+     free(t->frameBuf.colorBuf);free(t->depth);free(t);
+ }
+-void C2D_SceneBegin(C3D_RenderTarget *t){C2D_Flush();target=t;}
++void C2D_SceneBegin(C3D_RenderTarget *t){
++    C2D_Flush();
++#ifdef TMNX_WHOLE_GPU
++    if(t!=top&&wgpu.collecting){wreplay();wgpu.rejected=2;}
++#endif
++    target=t;
++}
+ void C2D_SceneSize(float w,float h,bool tilted){
+     if(!target) return;
+     if((int)(w*h)!=(int)(target->frameBuf.width*target->frameBuf.height))return;
+     C2D_Flush();
++#ifdef TMNX_WHOLE_GPU
++    if(target==top && (target->logicalW!=(int)(tilted?h:w) || target->logicalH!=(int)(tilted?w:h))){
++      wreplay();wrecover();wgpu.rejected=2;
++    }
++#endif
+     target->logicalW=(int)(tilted?h:w);target->logicalH=(int)(tilted?w:h);
+ }
+ void C2D_TargetClear(C3D_RenderTarget *t,u32 c){
+     if(!t)return;
+     C2D_Flush();
++#ifdef TMNX_WHOLE_GPU
++    if(t==top){
++      /* Clear replaces the old CPU or GPU image completely. This is the
++         only point that can take a new whole-frame lease. */
++      wgpu.dirtyGPU=false;wgpu.collecting=false;wgpu.nc=wgpu.ns=wgpu.np=0;
++      if(wgpu.frame&&!wgpu.failed&&present&&tmnxWholeVideoAvailable()&&t->logicalW==400&&t->logicalH==240){
++         wgpu.collecting=true;wgpu.clear=c;topDirty=true;return;
++      }
++    }
++#endif
+     uint32_t *p=t->frameBuf.colorBuf, *z=(uint32_t*)t->depth;
+     const size_t n=(size_t)t->logicalW*t->logicalH;
+     if(c==0||c==0xffffffffu)memset(p,(int)c,n*sizeof(*p));
+@@ -544,23 +599,41 @@
+ void C2D_Fini(void){C2D_Flush();active=false;}
+ bool C3D_Init(size_t size){return size!=0;}
+ void C3D_Fini(void){
+-    C2D_Flush();C3D_RenderTargetDelete(top);C3D_RenderTargetDelete(bottom);
++    C2D_Flush();
++#ifdef TMNX_WHOLE_GPU
++    wreplay();nvl_drv_close();nvl_drv_free(wsolid);wsolid=NULL;
++    nvl_drv_free(hiddenPatch);hiddenPatch=NULL;
++    for(unsigned i=0;i<WT;i++)wdrop(wgpu.tex+i);
++#endif
++    C3D_RenderTargetDelete(top);C3D_RenderTargetDelete(bottom);
+     free(etc);etc=NULL;etcCapacity=0;etcKey=NULL;
+ }
+ bool C3D_FrameBegin(int flags){
+-    (void)flags;C2D_Flush();rasterTicks=0;frameStart=svcGetSystemTick();return active;
++    (void)flags;C2D_Flush();rasterTicks=0;frameStart=svcGetSystemTick();
++#ifdef TMNX_WHOLE_GPU
++    wgpu.frame=active;
++#endif
++    return active;
+ }
+ void C3D_FrameEnd(int flags){__wrap_C3D_FrameEnd((uint8_t)flags);}
+ static unsigned rgb565(uint32_t rgba){return ((rgba&0xf8)<<8)|((rgba&0xfc00)>>5)|((rgba&0xf80000)>>19);}
+ void __real_C3D_FrameEnd(uint8_t flags){
+     (void)flags;
+     C2D_Flush();
++#ifdef TMNX_WHOLE_GPU
++    wgpu.frame=false;
++    wend();wqa();
++#endif
+     rasterMs=(float)((double)rasterTicks/CPU_TICKS_PER_MSEC);
+     processMs=(float)((double)(svcGetSystemTick()-frameStart-rasterTicks)/CPU_TICKS_PER_MSEC);
+     if(topDirty&&top&&present)present(top->frameBuf.colorBuf,top->logicalW,top->logicalH,top->logicalW,presentUser);
+     topDirty=false;
+ }
+-void C3D_FrameSync(void){C2D_Flush();}
++void C3D_FrameSync(void){
++    C2D_Flush();
++    /* Current pending top is already in original order. This sync is a
++       CPU visibility barrier only for explicit reads, not every flush. */
++}
+ float C3D_GetProcessingTime(void){return processMs;}
+ float C3D_GetDrawingTime(void){return rasterMs;}
+ void C3D_AlphaTest(bool on,int compare,int ref){s.alpha=on;s.aFunc=compare;s.aRef=ref;}
+@@ -598,6 +671,9 @@
+     if(width)*width=240;
+         if(height)*height=400;
+     C2D_Flush();
++#ifdef TMNX_WHOLE_GPU
++    wreplay();wrecover();
++#endif
+     const uint32_t *p=top->frameBuf.colorBuf;
+     for(unsigned x=0;x<400;x++)for(unsigned y=0;y<240;y++){
+         uint32_t c=p[y*400+x];
+--- a/render/lane-kernels.inl
++++ b/render/lane-kernels.inl
+@@ -20,7 +20,7 @@
+        uint32_t *color,uint32_t *z,int stride,int xl,int yt,int yb,unsigned width,
+        const unsigned*xOff,bool packed,float originX,float originY,float bx,float by,
+        unsigned vDepth,unsigned zMax,unsigned alphaReq,bool useZ,bool writeC) {
+-    if((unsigned)(yb-yt)>1024||width*(unsigned)(yb-yt)<768)return false;
++    if((unsigned)(yb-yt)>1024||paintOriginalArea<768)return false;
+     for(unsigned i=0;i<256;++i){
+         unsigned a=pal[i]>>24;
+         if(a&&a!=255)return false;
+@@ -103,8 +103,8 @@
+ static bool indexedShaderPaint(const Draw*d,const C3D_Tex*t,const uint32_t*pal,uint32_t *color,uint32_t *z,int stride,
+        int xl,int xr,int yt,int yb,float originX,float originY,float ax,float bx,float ay,float by,
+        unsigned weight,uint32_t vDepth,bool doTest,bool writeZ,bool writeC){
+-    const unsigned n=(unsigned)(xr-xl),height=(unsigned)(yb-yt);
+-    if(n*height<512||n>1024)return false;
++    const unsigned n=(unsigned)(xr-xl);
++    if(paintOriginalArea<512||n>1024)return false;
+     if(s.alpha&&(s.aRef<0||s.aRef>255))return false;
+     const unsigned alphaReq=s.alpha&&s.aFunc==GPU_GREATER?(unsigned)s.aRef+1:
+                             s.alpha&&s.aFunc==GPU_GEQUAL?(unsigned)s.aRef:0;
+--- a/render/scanline.inl
++++ b/render/scanline.inl
+@@ -64,7 +64,7 @@
+                   int xl,int xr,int yt,int yb,float originX,float originY,float ax,float bx,float ay,float by,
+                   bool linear,bool normal,bool custom,unsigned weight,uint32_t vDepth,bool doTest,bool writeZ,bool writeC) {
+     int n=xr-xl;
+-    if(n<1||n>1024||n*(yb-yt)<128)return false;
++    if(n<1||n>1024||paintOriginalArea<128)return false;
+     bool flippedAtlas=(bx!=0||ay!=0);
+     if(flippedAtlas&&(ax!=0||by!=0))return false;
+     TmnxSampler sam={.tex=t,.decoded=decoded,.pal=pal};
+@@ -164,7 +164,7 @@
+                         float originX,float originY,float ax,float by,unsigned va,unsigned alphaReq,
+                         uint32_t vDepth,uint32_t zMax,bool useZ) {
+     int n=xr-xl;
+-    if(n>1024||n<1||n*(yb-yt)<512||(fabsf(ax/d->w)>.75f&&fabsf(by/d->h)>.75f))return false;
++    if(n>1024||n<1||paintOriginalArea<512||(fabsf(ax/d->w)>.75f&&fabsf(by/d->h)>.75f))return false;
+     if(alphaReq>va)return true; /* max possible mul8(255,va) is va */
+     unsigned lo=0,hi=255;
+     if(va==255)lo=alphaReq;
+@@ -173,7 +173,7 @@
+         if(mul8(mid,va)>=alphaReq)hi=mid;else lo=mid+1;
+     }
+     A8Run runs[1024];
+-    int step=fixed(ax/d->w),tx=fixed(originX+((float)xl+0.5f-d->left)*ax/d->w);
++    int step=fixed(ax/d->w),tx=paintFixedStart(d,originX,ax,xl,step);
+     unsigned nr=0;
+     for(int x=0;x<n;x++,tx+=step){
+         unsigned src=tiledX(clampIndex(tx>>16,t->width));
+@@ -222,7 +222,7 @@
+                          int xl,int xr,int yt,int yb,float originX,float originY,float ax,float by,float bx,float ay,
+                          unsigned va,uint32_t vDepth,bool doTest,bool writeZ,bool writeC) {
+     unsigned width=(unsigned)(xr-xl);
+-    if(width>1024||width*(unsigned)(yb-yt)<512||!writeZ)return false;
++    if(width>1024||paintOriginalArea<512||!writeZ)return false;
+ #ifdef TMNX_A8_DEPTH_EXPERIMENT
+     const bool alphaDepth=t->fmt==GPU_A8&&!writeC;
+ #else
+@@ -259,7 +259,7 @@
+             xOff[i]=decoded?sy*t->width:tiledY(sy,t->width);
+         }
+     }else{
+-        int step=fixed(ax/d->w),tx=fixed(originX+((float)xl+0.5f-d->left)*ax/d->w);
++        int step=fixed(ax/d->w),tx=paintFixedStart(d,originX,ax,xl,step);
+         for(unsigned i=0;i<width;i++,tx+=step) {
+             unsigned sx=clampIndex(tx>>16,t->width);
+             xOff[i]=decoded?sx:tiledX(sx);
+@@ -464,7 +464,7 @@
+                         uint32_t vDepth,uint32_t rgba,bool doTest,bool writeZ,bool writeC){
+ #if defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
+     const int n=xr-xl;
+-    if(n*(yb-yt)<192||!writeC)return false;
++    if(paintOriginalArea<192||!writeC)return false;
+     if(doTest&&s.zFunc==GPU_GREATER&&!vDepth)return true;
+     const unsigned zMax=vDepth-(doTest&&s.zFunc==GPU_GREATER?1u:0u);
+     const bool useZ=doTest&&(s.zFunc==GPU_GEQUAL||s.zFunc==GPU_GREATER);
+--- a/render/textures.c
++++ b/render/textures.c
+@@ -3,6 +3,9 @@
+ #include "lz11.h"
+ #include <string.h>
+ #include <stdio.h>
++#ifdef TMNX_WHOLE_GPU
++#include "whole-api.h"
++#endif
+ 
+ static const uint8_t bitsPerPixel[]={32,24,16,16,16,16,16,8,8,8,4,4,4,8};
+ static size_t texBytes(unsigned w,unsigned h,GPU_TEXCOLOR f) {
+@@ -17,7 +20,12 @@
+ static uint32_t textureEpoch = 1;
+ uint32_t tmnxTextureEpoch(void) { return __atomic_load_n(&textureEpoch,__ATOMIC_ACQUIRE); }
+ void tmnxTextureCacheFlush(const void *p,size_t n) {
+-    if(p&&n)__atomic_add_fetch(&textureEpoch,1u,__ATOMIC_RELEASE);
++    if(p&&n){
++#ifdef TMNX_WHOLE_GPU
++      tmnxWholeChanged(p,(unsigned)n);
++#endif
++      __atomic_add_fetch(&textureEpoch,1u,__ATOMIC_RELEASE);
++    }
+ }
+ static size_t allocated,texturePeak;
+ static uint32_t textureOom,textureInvalid;
+@@ -45,6 +53,9 @@
+ void C3D_TexFlush(C3D_Tex*t) {if(t)tmnxTextureCacheFlush(t->data,t->size);}
+ void C3D_TexLoadImage(C3D_Tex*t,const void *src,int face,int level) {
+     if(t&&t->data&&src&&face==GPU_TEXFACE_2D&&level==0){
++#ifdef TMNX_WHOLE_GPU
++      tmnxWholeBeforeTexture(t->data);tmnxWholeChanged(t->data,t->size);
++#endif
+       if(tmnxTdLookup(t->data)){
+         /* No normal cooked sprite is CPU-written. Retain real C3D public
+            update semantics should an original future caller replace it. */
+@@ -56,6 +67,9 @@
+ }
+ extern void tmnxRenderForgetETC(const C3D_Tex*);
+ void __real_C3D_TexDelete(C3D_Tex *t) {
++#ifdef TMNX_WHOLE_GPU
++    if(t&&t->data){tmnxWholeBeforeTexture(t->data);tmnxWholeChanged(t->data,t->size);}
++#endif
+     tmnxRenderForgetETC(t);
+     if(t&&t->data&&td_release(t->data)){memset(t,0,sizeof(*t));return;}
+     if(t&&t->data) {tmnxTextureCacheFlush(t->data,t->size);linearFree(t->data);allocated-=t->size;memset(t,0,sizeof(*t));}
+--- a/src/runtime.c
++++ b/src/runtime.c
+@@ -12,6 +12,9 @@
+ #include <hal/video.h>
+ #include <xboxkrnl/xboxkrnl.h>
+ #include "../render/presenter.h"
++#ifdef TMNX_WHOLE_GPU
++#include "../render/whole-api.h"
++#endif
+ #ifdef TMNX_ADAPTIVE_SCANOUT
+ #include "../render/adaptive.h"
+ static TmnxAdaptive trackedOutput;
+@@ -219,6 +222,43 @@
+  return true;
+ }
+ #endif
++#ifdef TMNX_WHOLE_GPU
++bool tmnxWholeVideoAvailable(void){
++#if TMNX_CRTC_SCANOUT
++ return scanoutFB!=NULL && scanoutPhys!=0;
++#else
++ return false;
++#endif
++}
++bool tmnxWholeCpuScanout(void){
++#if TMNX_CRTC_SCANOUT
++ if(!tmnxWholeVideoAvailable())return false;
++ const uint32_t old=VIDEOREG(TMNX_PCRTC_START)&TMNX_CRTC_RAM_MASK;
++ if(old==scanoutPhys)return true;
++ if(!nvlOwnerPage(old)||!nvlOffscreenVBlank())return false;
++ /* Only runtime can change the start register. Do not clobber an
++    unexpected writer between noticing the old owner and the actual edge. */
++ if((VIDEOREG(TMNX_PCRTC_START)&TMNX_CRTC_RAM_MASK)!=old)return false;
++ VIDEOREG(TMNX_PCRTC_START)=(uint32_t)scanoutPhys;
++ return (VIDEOREG(TMNX_PCRTC_START)&TMNX_CRTC_RAM_MASK)==scanoutPhys;
++#else
++ return false;
++#endif
++}
++bool tmnxWholeFlip(uint32_t p){
++#if TMNX_CRTC_SCANOUT
++ if(!tmnxWholeVideoAvailable()||(p&4095u)||p>TMNX_CRTC_RAM_MASK-(640u*480u*4u-1u)||p==scanoutPhys)return false;
++ const uint32_t old=VIDEOREG(TMNX_PCRTC_START)&TMNX_CRTC_RAM_MASK;
++ if(!nvlOwnerPage(p)||(old!=scanoutPhys&&!nvlOwnerPage(old))||old==p||!nvlOffscreenVBlank()||(VIDEOREG(TMNX_PCRTC_START)&TMNX_CRTC_RAM_MASK)!=old){
++  DbgPrint("TMNTOWNER|reject|reason=gpu_flip_edge_or_owner_change\n");return false;
++ }
++ VIDEOREG(TMNX_PCRTC_START)=p;
++ return (VIDEOREG(TMNX_PCRTC_START)&TMNX_CRTC_RAM_MASK)==p;
++#else
++ (void)p;return false;
++#endif
++}
++#endif
+ static void present(const uint32_t*p,unsigned w,unsigned h,unsigned pitch,void*ctx){
+  (void)ctx;
+ #if defined(TMNX_XBOX) && TMNX_CRTC_SCANOUT
+@@ -245,7 +285,17 @@
+ #endif
+ #endif
+  /* The portable 3DS game ticks once per rendered vsync. No speedup, frameskip or dummy input. */
++#ifdef TMNX_WHOLE_GPU
++#if TMNX_CRTC_SCANOUT
++ bool switching=(VIDEOREG(TMNX_PCRTC_START)&TMNX_CRTC_RAM_MASK)!=scanoutPhys;
++ if(!tmnxWholeCpuScanout()){trace("presentation error","CPU scanout ownership unconfirmed");alive=false;return;}
++ if(!switching)gspWaitForVBlank();
++#else
+  gspWaitForVBlank();
++#endif
++#else
++ gspWaitForVBlank();
++#endif
+ }
+ void gspWaitForVBlank(void){clockInit();Uint64 now=SDL_GetPerformanceCounter();
+  if(!paceStart||now-paceStart>freq*4){paceStart=now;paceTimes=0;}
+@@ -278,6 +328,14 @@
+ void gfxExit(void){
+ #ifdef TMNX_ADAPTIVE_SCANOUT
+  tmnxAdaptiveInvalidate(&trackedOutput);
++#endif
++#ifdef TMNX_WHOLE_GPU
++ bool restored=tmnxWholeCpuScanout();
++#if TMNX_CRTC_SCANOUT && TMNX_CRTC_SEPARATE
++ if(!restored)separateScanoutFB=NULL; /* never free or redirect an unknown front */
++#else
++ (void)restored;
++#endif
+ #endif
+  init=false;tmnxThreadsStop();tmnxRenderSetPresenter(NULL,NULL);if(ctl)SDL_GameControllerClose(ctl);
+ #if !defined(TMNX_XBOX) || !TMNX_CRTC_SCANOUT

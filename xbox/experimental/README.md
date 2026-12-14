@@ -12,3 +12,11 @@ Run the host controls from the repository root (a POSIX host and C compiler are 
     /tmp/tmnt-tile-check
     cc -O2 -std=gnu11 xbox/experimental/material/test.c -o /tmp/tmnt-material-check
     /tmp/tmnt-material-check
+
+**Queued palettes and conservative fallback regions.** Queued GPU draws keep an immutable palette copy until their frame is finished. Different materials landing in the same lookup slot may evict the old lookup entry; they do not overwrite a copy an earlier draw still needs. The patch planner splits dirty 8×8 tiles into a bounded set of disjoint rectangles and preserves the exact packed color and 24-bit depth inside them. It rejects a plan that exceeds a pixel, staging or command limit. These are building blocks for an opt-in graphics path, not a claim that all menus and fights already use it.
+
+    for k in lease patch tiles; do
+        cc -O2 -std=gnu11 xbox/experimental/material/test-$k.c -o /tmp/tmnt-$k-check && /tmp/tmnt-$k-check || exit 1
+    done
+
+**Build the opt-in renderer.** The [source-only graphics build](renderer/README.md) stages the optional graphics path separately; it does not change the default target.

@@ -1,0 +1,49 @@
+{
+  "add": {
+    "render/driver.c": "4d3913fe61bcd0a90ba85ba91904c9c21e562c47f61cb9c9033cd8b03abe25e7",
+    "render/driver.h": "e4c099339d16e4586c8dd5729b4498e5ce81e34fad83535891c6353237854de4",
+    "render/fallback-bucket.h": "f5cc3fc9ada133ce2d1bf67dd49445aea68df8a7b7a71ccc08ded136f943ac87",
+    "render/patch-telemetry.h": "0a07bccbdc4c50d5010db9933975eacae39e27b3d61ebae90573d82e33a2a740",
+    "render/pixel.vp": "f9e5c8537316bf66a65cdaee9e810c74bc3c8193436ecce35448eb16902f5f88",
+    "render/whole-api.h": "e7a66d414cdb23e25bad97c35790904f403349505a347cd396e79b853a1d05f6",
+    "render/whole.inl": "a089898db63c22a8d2081e0edc3049ad9cf7f80ef9a0112ffc5c6950e07b6278",
+    "render/wire.h": "93e61d20730a800f5f81c01e77b80d52a0dd5eece2bfed2ce19cd0d89df524e9"
+  },
+  "base": {
+    "render/lane-kernels.inl": "f94778fbf8a90499a772fef79cf4b83231f4f7f85e04b60917e355c7d94db66c",
+    "render/render.c": "074e1837d6432b9ddfbc519320fce951cdc61b03434ecf8626305c4615963c0c",
+    "render/scanline.inl": "6d8c218d758bd38fad5a85ad88459dada08048d9abb7a104d82e932971a0db94",
+    "render/textures.c": "e2fdfcb655997baf49f9ef81e8909845616c202c5502d7661154b0e0856e1fc3",
+    "src/runtime.c": "b1952749183f2562eba1481271648a1ad8219bb9a6a434af2bf36e297ca95ebd"
+  },
+  "base_build": "0aaca4e40f0f87e031e8ca9fddfdb10cff517d1b29e4f9ede538b598d123c40c",
+  "platform_patch": "f61db9cb291e6d2a76b223da4400a27674dab1b341340499110426bcedaf935c",
+  "shared": {
+    "material/fractional.h": "882d8f8c9334d435da42912e6ea51d37cbb43f6283b35e37eeb293b6044a3554",
+    "material/pal-lease.h": "71aaa0bc18f948f2a232e4afdfcc38e08c049d734db982bdf4c09a2998263421",
+    "material/patch-plan.h": "66a9d4419d233ec975bc2fbb36f0b8ca393766f8d000f3c86cda1d76c43b77eb",
+    "material/patch-tiles.h": "5b34dbb3b3fcc9d656b64f4e54acc4d2e45b78cb18c656dd3aa3191a0cb51e47",
+    "texture-upload/tile-upload.h": "432c63187f8610a583caa087b406f3387f3035bdeaf56caad5375a30c97b15b0"
+  },
+  "staged": {
+    "render/driver.c": "4d3913fe61bcd0a90ba85ba91904c9c21e562c47f61cb9c9033cd8b03abe25e7",
+    "render/driver.h": "e4c099339d16e4586c8dd5729b4498e5ce81e34fad83535891c6353237854de4",
+    "render/fallback-bucket.h": "f5cc3fc9ada133ce2d1bf67dd49445aea68df8a7b7a71ccc08ded136f943ac87",
+    "render/fractional.h": "882d8f8c9334d435da42912e6ea51d37cbb43f6283b35e37eeb293b6044a3554",
+    "render/lane-kernels.inl": "61dd0cc5c6c3939903439b92c890cf53230d3ec14451b41fe00827b67b7816fe",
+    "render/pal-lease.h": "71aaa0bc18f948f2a232e4afdfcc38e08c049d734db982bdf4c09a2998263421",
+    "render/patch-plan.h": "66a9d4419d233ec975bc2fbb36f0b8ca393766f8d000f3c86cda1d76c43b77eb",
+    "render/patch-telemetry.h": "0a07bccbdc4c50d5010db9933975eacae39e27b3d61ebae90573d82e33a2a740",
+    "render/patch-tiles.h": "5b34dbb3b3fcc9d656b64f4e54acc4d2e45b78cb18c656dd3aa3191a0cb51e47",
+    "render/pixel.vp": "f9e5c8537316bf66a65cdaee9e810c74bc3c8193436ecce35448eb16902f5f88",
+    "render/render.c": "61bf99d94974f694b00dbeb838e5b3549103f55cf63ba591746b0c92d65f3953",
+    "render/scanline.inl": "d54d27246566fc7d3c508822663d3f80e52a3dc6ffb514eac813a205288f78fb",
+    "render/textures.c": "ce5b5ee5b9b5401d555bcd5e1c136afe24aa4b5cf738190c9fded1a03da80e02",
+    "render/tile-upload.h": "432c63187f8610a583caa087b406f3387f3035bdeaf56caad5375a30c97b15b0",
+    "render/whole-api.h": "e7a66d414cdb23e25bad97c35790904f403349505a347cd396e79b853a1d05f6",
+    "render/whole.inl": "a089898db63c22a8d2081e0edc3049ad9cf7f80ef9a0112ffc5c6950e07b6278",
+    "render/wire.h": "93e61d20730a800f5f81c01e77b80d52a0dd5eece2bfed2ce19cd0d89df524e9",
+    "src/runtime.c": "98f02649008d2d52bfe0543479a2498d3c99e32ac5d48a9eb3dc4d3d24354ad5"
+  },
+  "version": 1
+}
