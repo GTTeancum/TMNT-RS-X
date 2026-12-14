@@ -1,0 +1,191 @@
+--- a/source/audio.c
++++ b/source/audio.c
+@@ -1546,6 +1546,40 @@
+ 
+ const char* audioCurrentMusic(void) { return gSong.playing && !gSong.stopping ? gSong.name : ""; }
+ 
++static void musicPumpBlocks(void)
++{
++	if (gSong.playing && A.dsp && !A.paused) {
++		musicSubmitReady();
++		// (a buffer the DSP's done with: its next block asked for)
++		for (int i = 0; i < MUSIC_BUFS; i++) {
++			if (!gSong.buf[i] || gSong.state[i] != BUF_QUEUED)
++				continue;
++			int st = gSong.wb[i][0].status, st2 = gSong.wb[i][1].status;
++			if ((st == NDSP_WBUF_DONE || st == NDSP_WBUF_FREE) && (st2 == NDSP_WBUF_DONE || st2 == NDSP_WBUF_FREE)) {
++				gSong.state[i] = BUF_IDLE;
++				if (!gSong.ended && !musicRequest(i))
++					gSong.ended = true;
++			}
++		}
++		musicSubmitReady();
++	}
++}
++
++
++/* Xbox-only same main-thread streaming service. This moves no logical clock,
++   does not start/retire songs, and never performs a blocking file read. */
++void tmnxAudioServiceDuringDraw(void)
++{
++    static u64 last;
++    if (!gSong.playing || !gSong.f || !gReader || gSong.opening ||
++        !A.dsp || A.paused || (gSong.ended && !gSong.orderCount))
++        return;
++    u64 now = svcGetSystemTick();
++    if (now - last < CPU_TICKS_PER_MSEC * 32u) return;
++    last = now;
++    musicPumpBlocks();
++}
++
+ static void musicTick(float dt)
+ {
+ 	musicReap(false); // (let-go songs' buffers the reader's done with)
+@@ -1575,20 +1609,8 @@
+ 			musicMix();
+ 		}
+ 	}
++	musicPumpBlocks();
+ 	if (gSong.playing && A.dsp && !A.paused) {
+-		musicSubmitReady();
+-		// (a buffer the DSP's done with: its next block asked for)
+-		for (int i = 0; i < MUSIC_BUFS; i++) {
+-			if (!gSong.buf[i] || gSong.state[i] != BUF_QUEUED)
+-				continue;
+-			int st = gSong.wb[i][0].status, st2 = gSong.wb[i][1].status;
+-			if ((st == NDSP_WBUF_DONE || st == NDSP_WBUF_FREE) && (st2 == NDSP_WBUF_DONE || st2 == NDSP_WBUF_FREE)) {
+-				gSong.state[i] = BUF_IDLE;
+-				if (!gSong.ended && !musicRequest(i))
+-					gSong.ended = true;
+-			}
+-		}
+-		musicSubmitReady();
+ 		if (gSong.ended && !gSong.orderCount && !ndspChnIsPlaying(MUSIC_CH_L))
+ 			musicFree(); // (a song that doesn't loop: over)
+ 	}
+--- a/source/data.c
++++ b/source/data.c
+@@ -343,6 +343,14 @@
+ 	void* file = dataReadFile(rel, &size);
+ 	if (!file)
+ 		return false;
++    /* Let the Xbox texture store adopt losslessly packed read-only atlases.
++       The original importer below still handles a normal T3X. */
++    extern int tmnxTdAdopt(C3D_Tex*,void*,size_t,uint8_t*);
++    int adopted = tmnxTdAdopt(tex, file, size, top);
++    if (adopted) {
++        if (adopted < 0) free(file);
++        return adopted > 0;
++    }
+ 	// (an Old 3DS: a stage's in video memory while there's room, beyond what a screen's render target takes, as the
+ 	// stereoscopic 3D's second one would; else, and on a New 3DS, in the linear heap)
+ 	bool vram = gVideoMemory && !dataIsNew3DS() && vramSpaceFree() > 768 * 1024;
+--- a/source/data.h
++++ b/source/data.h
+@@ -5,7 +5,7 @@
+ #include <stddef.h>
+ 
+ // Data root on the SD card; converted game data is copied here by the player.
+-#define TMN_DATA_ROOT "sdmc:/3ds/TMN3DS/"
++#include "tmnx_paths.h"
+ 
+ // The bottom screen's "Graphics memory free" line (the linear heap's free space), printed over its row of main.c's
+ // menu (the 11th) in place: the menu prints it, the front end's screens keep it current.
+--- a/source/frontend.c
++++ b/source/frontend.c
+@@ -2838,7 +2838,7 @@
+ #define STORY_LIST_UP         3.0f
+ #define STORY_POWER_TITLE_DY  3.0f
+ #define MAX_INLINE      20
+-#define SETTINGS_PATH   "sdmc:/3ds/TMN3DS/settings.cfg"
++#define SETTINGS_PATH   TMNX_SAVE_ROOT "settings.cfg"
+ 
+ // The options' values, as the settings file keeps them: the volumes 0 to 20 in 5% steps; the track 0 original, 1
+ // remix; the grab escape type 0 mash, 1 hold; the others 0 on, 1 off
+--- a/source/main.c
++++ b/source/main.c
+@@ -26,37 +26,7 @@
+ #define SMALL_HEAP_SIZE (12 * 1024 * 1024)
+ #define BIG_MEMORY      (100 * 1024 * 1024)
+ 
+-extern char* fake_heap_start;
+-extern char* fake_heap_end;
+-extern u32   __ctru_heap, __ctru_heap_size, __ctru_linear_heap, __ctru_linear_heap_size;
+-
+-// libctru 2.7's __system_allocateHeaps (its weak one replaced), the heap's size chosen by the memory there is
+-void __system_allocateHeaps(void)
+-{
+-	Handle reslimit = 0;
+-	if (R_FAILED(svcGetResourceLimit(&reslimit, CUR_PROCESS_HANDLE)))
+-		svcBreak(USERBREAK_PANIC);
+-	ResourceLimitType type = RESLIMIT_COMMIT;
+-	s64 maxCommit = 0, currentCommit = 0;
+-	svcGetResourceLimitLimitValues(&maxCommit, reslimit, &type, 1);
+-	svcGetResourceLimitCurrentValues(&currentCommit, reslimit, &type, 1);
+-	svcCloseHandle(reslimit);
+-	u32 remaining = (u32)(maxCommit - currentCommit) & ~0xFFF;
+-	__ctru_heap_size = remaining > BIG_MEMORY ? HEAP_SIZE : SMALL_HEAP_SIZE;
+-	if (__ctru_heap_size > remaining)
+-		svcBreak(USERBREAK_PANIC);
+-	__ctru_linear_heap_size = remaining - __ctru_heap_size;
+-	if (R_FAILED(svcControlMemory(&__ctru_heap, OS_HEAP_AREA_BEGIN, 0, __ctru_heap_size, MEMOP_ALLOC,
+-	                              MEMPERM_READ | MEMPERM_WRITE)))
+-		svcBreak(USERBREAK_PANIC);
+-	if (R_FAILED(svcControlMemory(&__ctru_linear_heap, 0, 0, __ctru_linear_heap_size, MEMOP_ALLOC_LINEAR,
+-	                              MEMPERM_READ | MEMPERM_WRITE)))
+-		svcBreak(USERBREAK_PANIC);
+-	mappableInit(OS_MAP_AREA_BEGIN, OS_MAP_AREA_END);
+-	fake_heap_start = (char*)__ctru_heap;
+-	fake_heap_end = fake_heap_start + __ctru_heap_size;
+-}
+-
++/* Original Xbox: nxdk owns the process heap. */
+ static void printMenu(void)
+ {
+ 	consoleClear();
+--- a/source/playlog.c
++++ b/source/playlog.c
+@@ -9,7 +9,8 @@
+ 
+ #ifdef PERF_LOG
+ 
+-#define PLAYLOG_PATH  "sdmc:/3ds/TMN3DS/playtest.log"
++#include "tmnx_paths.h"
++#define PLAYLOG_PATH TMNX_SAVE_ROOT "playtest.log"
+ #define PLAYLOG_KEEP  (48 * 1024) // (written out before it's full)
+ #define SLOW_FRAME_MS 18.0f       // (a frame that missed its vsync: 16.7 ms, a margin for timing jitter)
+ #define BUDGET_MS     16.6f
+--- a/source/save.c
++++ b/source/save.c
+@@ -10,8 +10,8 @@
+ 
+ // The save, and the new one written beside it before it takes its place: power lost or the app closed while saving
+ // leaves the old save or the new one whole. Each ends with its CRC-32 (the first saves had none: still read).
+-#define SAVE_PATH     TMN_DATA_ROOT "story.sav"
+-#define SAVE_TMP_PATH TMN_DATA_ROOT "story.sav.tmp"
++#define SAVE_PATH     TMNX_SAVE_ROOT "story.sav"
++#define SAVE_TMP_PATH TMNX_SAVE_ROOT "story.sav.tmp"
+ #define SAVE_VERSION  4
+ // (version 1's: the save without the side missions; version 2's: without the achievements; version 3's: without
+ // survival)
+--- a/source/video.c
++++ b/source/video.c
+@@ -97,6 +97,18 @@
+ 	}
+ 	// The ring: as many blocks as there's room for, up to the whole video
+ 	u32 want = (h->frameCount + CHUNK_FRAMES - 1) / CHUNK_FRAMES;
++#ifdef TMNX_XBOX
++	// Xbox shares physical RAM with the game heap and framebuffer. Bound
++	// lookahead, but keep the source ring, block size and 90-frame warmup.
++#ifndef TMNX_INTRO_MAX_CHUNKS
++#define TMNX_INTRO_MAX_CHUNKS 8
++#endif
++#if TMNX_INTRO_MAX_CHUNKS < (START_FRAMES + CHUNK_FRAMES - 1) / CHUNK_FRAMES
++#error Xbox intro lookahead must fit the original warmup
++#endif
++	if (want > TMNX_INTRO_MAX_CHUNKS)
++		want = TMNX_INTRO_MAX_CHUNKS;
++#endif
+ 	size_t chunkBytes = (size_t)CHUNK_FRAMES * h->frameBytes;
+ 	V.chunks = calloc(want, sizeof(*V.chunks));
+ 	while (V.chunks && V.chunkCount < want && linearSpaceFree() >= RESERVE + chunkBytes) {

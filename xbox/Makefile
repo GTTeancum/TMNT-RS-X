@@ -1,0 +1,16 @@
+SHELL := /bin/bash
+PYTHON ?= python3
+GAME_ROOT ?= $(abspath ..)
+BUILD ?= $(abspath build)
+.PHONY: all check stage sdk-libs
+all: stage
+	bash tools/build.sh "$(BUILD)" "$(GAME_ROOT)"
+stage:
+	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" --stage "$(BUILD)/stage"
+check:
+	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)"
+	bash tools/host-check.sh
+	$(PYTHON) tools/test-pack-xbox-data.py
+sdk-libs:
+	@test -n "$(NXDK_DIR)" || { echo 'Set NXDK_DIR to your nxdk checkout.' >&2; exit 2; }
+	$(MAKE) -C "$(NXDK_DIR)/samples/sdl" NXDK_DIR="$(NXDK_DIR)" all

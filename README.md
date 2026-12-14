@@ -10,6 +10,10 @@ TMNT-RS-X builds on [LiamTrader43’s TMN3DS reimplementation](https://github.co
 - Episode 2 gameplay, the full campaign, and performance on a physical Xbox are not yet verified.
 - There is no playable Xbox release or installation package yet.
 
+## Build and data preparation
+
+See the [Xbox build and data instructions](xbox/README.md) for the source build, host checks, and Xbox data packer.
+
 ## Game data
 
 No commercial game assets are included. You need your own Windows copy of Shredder’s Revenge (Steam or Epic Games Store). The upstream [TMN3DS Data Builder](https://github.com/LiamTrader43/TMN3DS) is part of the development pipeline; its 3DS output and installation instructions are not an Xbox release. Do not commit or redistribute extracted game data, Xbox firmware, or game disc images.
