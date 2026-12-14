@@ -1,12 +1,15 @@
 {
   "add": {
+    "render/cache-trim.h": "cf9c77e266798937222272a0438f012fe26c13441fc529483f4940872d5d05b1",
     "render/driver.c": "4d3913fe61bcd0a90ba85ba91904c9c21e562c47f61cb9c9033cd8b03abe25e7",
     "render/driver.h": "e4c099339d16e4586c8dd5729b4498e5ce81e34fad83535891c6353237854de4",
     "render/fallback-bucket.h": "f5cc3fc9ada133ce2d1bf67dd49445aea68df8a7b7a71ccc08ded136f943ac87",
     "render/patch-telemetry.h": "0a07bccbdc4c50d5010db9933975eacae39e27b3d61ebae90573d82e33a2a740",
     "render/pixel.vp": "f9e5c8537316bf66a65cdaee9e810c74bc3c8193436ecce35448eb16902f5f88",
-    "render/whole-api.h": "e7a66d414cdb23e25bad97c35790904f403349505a347cd396e79b853a1d05f6",
-    "render/whole.inl": "a089898db63c22a8d2081e0edc3049ad9cf7f80ef9a0112ffc5c6950e07b6278",
+    "render/texture-backing.h": "5f0d122d034561fdd4e0c6b50c07a140a2caa23b97756d06be4d63b61a774374",
+    "render/texture-owner.inl": "3d18def81052d857e1d1ac1dbf2c71a35cace29284355ba2df436c9963e3c6eb",
+    "render/whole-api.h": "dfa9c5a001f5e8fcac205c767af042ae4d32fdec541b661b3951ea4f5fa38eea",
+    "render/whole.inl": "4cdebbd1b132ae8524cebc15dc3c58b973e5a8a9e4957002c047dd43b54c0c7a",
     "render/wire.h": "93e61d20730a800f5f81c01e77b80d52a0dd5eece2bfed2ce19cd0d89df524e9"
   },
   "base": {
@@ -17,7 +20,7 @@
     "src/runtime.c": "b1952749183f2562eba1481271648a1ad8219bb9a6a434af2bf36e297ca95ebd"
   },
   "base_build": "0aaca4e40f0f87e031e8ca9fddfdb10cff517d1b29e4f9ede538b598d123c40c",
-  "platform_patch": "f61db9cb291e6d2a76b223da4400a27674dab1b341340499110426bcedaf935c",
+  "platform_patch": "2c96c5dd5366c559fda50af71c50dd6a1896d22f212a82dd6a8896f68fce64f2",
   "shared": {
     "material/fractional.h": "882d8f8c9334d435da42912e6ea51d37cbb43f6283b35e37eeb293b6044a3554",
     "material/pal-lease.h": "71aaa0bc18f948f2a232e4afdfcc38e08c049d734db982bdf4c09a2998263421",
@@ -26,6 +29,7 @@
     "texture-upload/tile-upload.h": "432c63187f8610a583caa087b406f3387f3035bdeaf56caad5375a30c97b15b0"
   },
   "staged": {
+    "render/cache-trim.h": "cf9c77e266798937222272a0438f012fe26c13441fc529483f4940872d5d05b1",
     "render/driver.c": "4d3913fe61bcd0a90ba85ba91904c9c21e562c47f61cb9c9033cd8b03abe25e7",
     "render/driver.h": "e4c099339d16e4586c8dd5729b4498e5ce81e34fad83535891c6353237854de4",
     "render/fallback-bucket.h": "f5cc3fc9ada133ce2d1bf67dd49445aea68df8a7b7a71ccc08ded136f943ac87",
@@ -38,10 +42,12 @@
     "render/pixel.vp": "f9e5c8537316bf66a65cdaee9e810c74bc3c8193436ecce35448eb16902f5f88",
     "render/render.c": "61bf99d94974f694b00dbeb838e5b3549103f55cf63ba591746b0c92d65f3953",
     "render/scanline.inl": "d54d27246566fc7d3c508822663d3f80e52a3dc6ffb514eac813a205288f78fb",
-    "render/textures.c": "ce5b5ee5b9b5401d555bcd5e1c136afe24aa4b5cf738190c9fded1a03da80e02",
+    "render/texture-backing.h": "5f0d122d034561fdd4e0c6b50c07a140a2caa23b97756d06be4d63b61a774374",
+    "render/texture-owner.inl": "3d18def81052d857e1d1ac1dbf2c71a35cace29284355ba2df436c9963e3c6eb",
+    "render/textures.c": "462a3d9b5a12d0d7b0aae20843bd3b99bffae3f38d96d2eea170f74a3f428d88",
     "render/tile-upload.h": "432c63187f8610a583caa087b406f3387f3035bdeaf56caad5375a30c97b15b0",
-    "render/whole-api.h": "e7a66d414cdb23e25bad97c35790904f403349505a347cd396e79b853a1d05f6",
-    "render/whole.inl": "a089898db63c22a8d2081e0edc3049ad9cf7f80ef9a0112ffc5c6950e07b6278",
+    "render/whole-api.h": "dfa9c5a001f5e8fcac205c767af042ae4d32fdec541b661b3951ea4f5fa38eea",
+    "render/whole.inl": "4cdebbd1b132ae8524cebc15dc3c58b973e5a8a9e4957002c047dd43b54c0c7a",
     "render/wire.h": "93e61d20730a800f5f81c01e77b80d52a0dd5eece2bfed2ce19cd0d89df524e9",
     "src/runtime.c": "98f02649008d2d52bfe0543479a2498d3c99e32ac5d48a9eb3dc4d3d24354ad5"
   },

@@ -3,6 +3,7 @@
  * 3DS engine. The cached CPU fallback preserves the original ordered draws. No change to engine draw order,
  * data/logic/input/audio rate or to the offscreen/bottom-screen APIs. */
 #include "driver.h"
+#include "cache-trim.h"
 #include "whole-api.h"
 #include "fractional.h"
 #include "tile-upload.h"
@@ -28,7 +29,7 @@ _Static_assert(offsetof(TwgCounters,reason)==96 && offsetof(TwgCounters,min_phys
 enum { WMAX=224, WS=160, WT=128, WKEEP=8<<20, WCAP=6<<20, MW=256 };
 typedef struct { Draw draw; C3D_Tex descriptor; uint16_t state,pal; } WDraw;
 typedef struct {
-  const void *ptr; C3D_Tex shape; uint32_t id,age,bytes,count,used[8],colors[256];
+  const void *ptr; TmxTexBacking backing; C3D_Tex shape; uint32_t id,age,bytes,count,used[8],colors[256];
   uint8_t *nv; bool bad,selected;
 } WTex;
 static struct {
@@ -136,16 +137,19 @@ void tmnxWholeBeforeTexture(const void *p){
     wreplay();wgpu.rejected=2;break;
   }
 }
-void tmnxWholeChanged(const void *p,unsigned n){
-  if(!p||!n)return;
-  uintptr_t a=(uintptr_t)p;
+static void wchanged(TmxTexBacking change){
+  if(!change.a.at||!change.a.n)return;
   for(unsigned i=0;i<WT;i++){
-    WTex*t=wgpu.tex+i; uintptr_t b=(uintptr_t)t->ptr;
-    if(b&&((a>=b&&a-b<t->shape.size)||(a<b&&b-a<n))){
+    WTex*t=wgpu.tex+i;
+    if(t->ptr&&tmxTexTouches(t->backing,change)){
       if(t->nv){nvl_drv_free(t->nv);wgpu.bytes-=t->bytes;}
       *t=(WTex){0};
     }
   }
+}
+void tmnxWholeChanged(const void *p,unsigned n){wchanged(tmxTexDense(p,n));}
+void tmnxWholeOwnerChanged(const void*p,unsigned logicalBytes){
+  wchanged(tmnxDescribeTexBacking(p,logicalBytes));
 }
 static bool wshape(const C3D_Tex*t){
   if(!t||!t->data||t->width<8||t->height<8||t->width>1024||t->height>1024||
@@ -162,6 +166,30 @@ static void wdrop(WTex*t){
   if(t->nv){wgpu.bytes-=t->bytes;nvl_drv_free(t->nv);}
   *t=(WTex){0};
 }
+/* Raw pixels, palettes, VBOs and display pages never enter this list.
+   A draw's GPU texture remains pinned through the command queue's fence. */
+#ifdef TMNX_GPU_ADMISSION_TRIM
+static unsigned wroom(void *unused){(void)unused;return nvl_drv_room();}
+static bool wdropOldestIdle(void *unused){
+  (void)unused;WTex *best=NULL;
+  for(unsigned i=0;i<WT;i++){
+    WTex *t=wgpu.tex+i;
+    if(t->nv&&!t->selected&&(!best||t->age<best->age))best=t;
+  }
+  if(!best)return false;
+  wdrop(best);return true;
+}
+static unsigned wadmit(unsigned floor){
+  if(wgpu.failed||!wgpu.started)return nvl_drv_room();
+  return tmxTrimTo(floor,WT,wroom,wdropOldestIdle,NULL).room;
+}
+#define WMAYBE_PIN(t) ((void)0)
+#define WENQUEUED(t) ((t)->selected=true)
+#else
+static unsigned wadmit(unsigned floor){(void)floor;return nvl_drv_room();}
+#define WMAYBE_PIN(t) ((t)->selected=true)
+#define WENQUEUED(t) ((void)0)
+#endif
 static WTex *wold(void){
   WTex *r=NULL;
   for(unsigned i=0;i<WT;i++)if(!wgpu.tex[i].selected&&(!r||wgpu.tex[i].age<r->age))r=wgpu.tex+i;
@@ -171,12 +199,12 @@ static WTex *wsheet(const C3D_Tex*t){
   for(unsigned i=0;i<WT;i++){
     WTex *p=wgpu.tex+i;
     if(p->ptr==t->data&&p->shape.width==t->width&&p->shape.height==t->height&&p->shape.fmt==t->fmt&&p->shape.size==t->size){
-       p->age=++wgpu.age;p->selected=true;return p->bad?NULL:p;
+       p->age=++wgpu.age;WMAYBE_PIN(p);return p->bad?NULL:p;
     }
   }
   const unsigned n=(unsigned)t->width*t->height,need=(n+4095u)&~4095u;
   WTex *p=wold(); if(!p)return NULL;
-  wdrop(p);p->ptr=t->data;p->shape=*t;p->id=++wgpu.seq;p->age=++wgpu.age;p->selected=true;
+  wdrop(p);p->ptr=t->data;p->backing=tmnxDescribeTexBacking(t->data,t->size);p->shape=*t;p->id=++wgpu.seq;p->age=++wgpu.age;WMAYBE_PIN(p);
   const uint64_t begin=svcGetSystemTick();
   while(need>WCAP-wgpu.bytes){
     WTex*b=wold();if(!b||!b->nv){
@@ -185,6 +213,9 @@ static WTex *wsheet(const C3D_Tex*t){
       if(!b){wdrop(p);return NULL;}
     }wdrop(b);
   }
+#ifdef TMNX_GPU_ADMISSION_TRIM
+  if(wadmit(WKEEP+need)<WKEEP+need){wdrop(p);return NULL;}
+#endif
   p->nv=nvl_drv_memory(n,WKEEP);
   if(!p->nv){wdrop(p);return NULL;}
   bool trueColor=t->fmt==GPU_RGBA4||t->fmt==GPU_RGBA5551;
@@ -377,6 +408,9 @@ static unsigned wdraw(const WDraw*j){
     if(!depth&&!a&&!pre)return 0;
     if(!wsolid){
       uint64_t stamp=svcGetSystemTick();
+#ifdef TMNX_GPU_ADMISSION_TRIM
+      if(wadmit(WKEEP+4096u)<WKEEP+4096u)return 6;
+#endif
       wsolid=nvl_drv_memory(64,WKEEP);if(!wsolid)return 6;
       memset(wsolid,0,64);nvl_drv_before(NULL);
       wgpu.total.upload_bytes+=64;wgpu.total.uploads+=svcGetSystemTick()-stamp;
@@ -442,6 +476,7 @@ static unsigned wdraw(const WDraw*j){
     draw.pal=vp;
   }
   wq[wn++]=(NvlQueued){draw,t->width,t->height,(uint8_t)fmt,g->nv};
+  WENQUEUED(g);
   return 0;
 }
 typedef struct {int x0,x1,y0,y1;} WPatchBox;
@@ -494,7 +529,8 @@ static WPatchBox wpatchBox(const WDraw*j){
   if(area<=TMNX_PATCH_MAX_PIXELS&&area*4u<=t.pixels*5u&&tmxPatchPitch(q)*(q.b-q.t)<=TMNX_PATCH_MAX_BYTES)
     t=(TmnPatchTilePlan){.n=1,.pixels=area,.bytes=tmxPatchPitch(q)*(q.b-q.t),.q={q}};
   if(t.n+wn>=NVL_VERTEX_COMMANDS)return false;
-  if(nvl_drv_room()<WKEEP+(!hiddenPatch?TMNX_PATCH_MAX_BYTES:0))return false;
+  unsigned floor=WKEEP+(!hiddenPatch?TMNX_PATCH_MAX_BYTES:0);
+  if(wadmit(floor)<floor)return false;
   const uint64_t stamp=svcGetSystemTick();
   uint32_t *c=top->frameBuf.colorBuf,*z=(uint32_t*)top->depth;
   const State saved=s;
@@ -595,7 +631,7 @@ static void wend(void){
     if(why&&spatial&&wn&&wtryExactPatch(rem,wgpu.nc,&pending))why=0;
   }
   s=saved;
-  unsigned free=nvl_drv_room();if(!wgpu.total.min_phys_free||free<wgpu.total.min_phys_free)wgpu.total.min_phys_free=free;
+  unsigned free=why?nvl_drv_room():wadmit(WKEEP);if(!wgpu.total.min_phys_free||free<wgpu.total.min_phys_free)wgpu.total.min_phys_free=free;
   if(!why&&free<WKEEP)why=6;
   /* Cached rectangle paint and planning are fully inside prep. Texture
      transport is charged separately but also inside end-to-end frame time. */

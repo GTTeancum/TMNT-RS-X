@@ -1,3 +1,25 @@
+--- a/render/lane-kernels.inl
++++ b/render/lane-kernels.inl
+@@ -20,7 +20,7 @@
+        uint32_t *color,uint32_t *z,int stride,int xl,int yt,int yb,unsigned width,
+        const unsigned*xOff,bool packed,float originX,float originY,float bx,float by,
+        unsigned vDepth,unsigned zMax,unsigned alphaReq,bool useZ,bool writeC) {
+-    if((unsigned)(yb-yt)>1024||width*(unsigned)(yb-yt)<768)return false;
++    if((unsigned)(yb-yt)>1024||paintOriginalArea<768)return false;
+     for(unsigned i=0;i<256;++i){
+         unsigned a=pal[i]>>24;
+         if(a&&a!=255)return false;
+@@ -103,8 +103,8 @@
+ static bool indexedShaderPaint(const Draw*d,const C3D_Tex*t,const uint32_t*pal,uint32_t *color,uint32_t *z,int stride,
+        int xl,int xr,int yt,int yb,float originX,float originY,float ax,float bx,float ay,float by,
+        unsigned weight,uint32_t vDepth,bool doTest,bool writeZ,bool writeC){
+-    const unsigned n=(unsigned)(xr-xl),height=(unsigned)(yb-yt);
+-    if(n*height<512||n>1024)return false;
++    const unsigned n=(unsigned)(xr-xl);
++    if(paintOriginalArea<512||n>1024)return false;
+     if(s.alpha&&(s.aRef<0||s.aRef>255))return false;
+     const unsigned alphaReq=s.alpha&&s.aFunc==GPU_GREATER?(unsigned)s.aRef+1:
+                             s.alpha&&s.aFunc==GPU_GEQUAL?(unsigned)s.aRef:0;
 --- a/render/render.c
 +++ b/render/render.c
 @@ -252,6 +252,14 @@
@@ -188,28 +210,6 @@
      const uint32_t *p=top->frameBuf.colorBuf;
      for(unsigned x=0;x<400;x++)for(unsigned y=0;y<240;y++){
          uint32_t c=p[y*400+x];
---- a/render/lane-kernels.inl
-+++ b/render/lane-kernels.inl
-@@ -20,7 +20,7 @@
-        uint32_t *color,uint32_t *z,int stride,int xl,int yt,int yb,unsigned width,
-        const unsigned*xOff,bool packed,float originX,float originY,float bx,float by,
-        unsigned vDepth,unsigned zMax,unsigned alphaReq,bool useZ,bool writeC) {
--    if((unsigned)(yb-yt)>1024||width*(unsigned)(yb-yt)<768)return false;
-+    if((unsigned)(yb-yt)>1024||paintOriginalArea<768)return false;
-     for(unsigned i=0;i<256;++i){
-         unsigned a=pal[i]>>24;
-         if(a&&a!=255)return false;
-@@ -103,8 +103,8 @@
- static bool indexedShaderPaint(const Draw*d,const C3D_Tex*t,const uint32_t*pal,uint32_t *color,uint32_t *z,int stride,
-        int xl,int xr,int yt,int yb,float originX,float originY,float ax,float bx,float ay,float by,
-        unsigned weight,uint32_t vDepth,bool doTest,bool writeZ,bool writeC){
--    const unsigned n=(unsigned)(xr-xl),height=(unsigned)(yb-yt);
--    if(n*height<512||n>1024)return false;
-+    const unsigned n=(unsigned)(xr-xl);
-+    if(paintOriginalArea<512||n>1024)return false;
-     if(s.alpha&&(s.aRef<0||s.aRef>255))return false;
-     const unsigned alphaReq=s.alpha&&s.aFunc==GPU_GREATER?(unsigned)s.aRef+1:
-                             s.alpha&&s.aFunc==GPU_GEQUAL?(unsigned)s.aRef:0;
 --- a/render/scanline.inl
 +++ b/render/scanline.inl
 @@ -64,7 +64,7 @@
@@ -278,7 +278,7 @@
  
  static const uint8_t bitsPerPixel[]={32,24,16,16,16,16,16,8,8,8,4,4,4,8};
  static size_t texBytes(unsigned w,unsigned h,GPU_TEXCOLOR f) {
-@@ -17,7 +20,12 @@
+@@ -17,11 +20,19 @@
  static uint32_t textureEpoch = 1;
  uint32_t tmnxTextureEpoch(void) { return __atomic_load_n(&textureEpoch,__ATOMIC_ACQUIRE); }
  void tmnxTextureCacheFlush(const void *p,size_t n) {
@@ -292,22 +292,41 @@
  }
  static size_t allocated,texturePeak;
  static uint32_t textureOom,textureInvalid;
-@@ -45,6 +53,9 @@
- void C3D_TexFlush(C3D_Tex*t) {if(t)tmnxTextureCacheFlush(t->data,t->size);}
+ #include "resident.inl"
++#ifdef TMNX_WHOLE_GPU
++#include "texture-owner.inl"
++#endif
+ size_t tmnxTextureAllocated(void) {return allocated;}
+ void tmnxTextureBudget(size_t *peak,uint32_t *oom,uint32_t *invalid) {
+     if(peak)*peak=texturePeak;
+@@ -42,9 +53,20 @@
+     return C3D_TexInitWithParams(t,NULL,(C3D_TexInitParams){.width=w,.height=h,.format=f,.type=GPU_TEX_2D});
+ }
+ void C3D_TexSetFilter(C3D_Tex*t,int mag,int min) {t->filter=mag==GPU_LINEAR||min==GPU_LINEAR?GPU_LINEAR:GPU_NEAREST;}
+-void C3D_TexFlush(C3D_Tex*t) {if(t)tmnxTextureCacheFlush(t->data,t->size);}
++void C3D_TexFlush(C3D_Tex*t) {
++    if(!t||!t->data||!t->size)return;
++#ifdef TMNX_WHOLE_GPU
++    tmnxWholeOwnerChanged(t->data,t->size);
++    __atomic_add_fetch(&textureEpoch,1u,__ATOMIC_RELEASE);
++#else
++    tmnxTextureCacheFlush(t->data,t->size);
++#endif
++}
  void C3D_TexLoadImage(C3D_Tex*t,const void *src,int face,int level) {
      if(t&&t->data&&src&&face==GPU_TEXFACE_2D&&level==0){
 +#ifdef TMNX_WHOLE_GPU
-+      tmnxWholeBeforeTexture(t->data);tmnxWholeChanged(t->data,t->size);
++      tmnxWholeBeforeTexture(t->data);tmnxWholeOwnerChanged(t->data,t->size);
 +#endif
        if(tmnxTdLookup(t->data)){
          /* No normal cooked sprite is CPU-written. Retain real C3D public
             update semantics should an original future caller replace it. */
-@@ -56,6 +67,9 @@
+@@ -56,6 +78,9 @@
  }
  extern void tmnxRenderForgetETC(const C3D_Tex*);
  void __real_C3D_TexDelete(C3D_Tex *t) {
 +#ifdef TMNX_WHOLE_GPU
-+    if(t&&t->data){tmnxWholeBeforeTexture(t->data);tmnxWholeChanged(t->data,t->size);}
++    if(t&&t->data){tmnxWholeBeforeTexture(t->data);tmnxWholeOwnerChanged(t->data,t->size);}
 +#endif
      tmnxRenderForgetETC(t);
      if(t&&t->data&&td_release(t->data)){memset(t,0,sizeof(*t));return;}

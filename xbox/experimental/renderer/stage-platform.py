@@ -42,6 +42,17 @@ def main(xbox,out):
  script=(xbox/'tools/build.sh').read_text()
  for name,marker in [('runtime','-DTMNX_ADAPTIVE_SCANOUT'),('render','-DTMNX_TD_TARGET -DTMNX_A8_DEPTH_EXPERIMENT'),('textures','-DTMNX_TD_TARGET -DTMNX_SCX_DEFLATE')]:
   script=once(script,marker, '-DTMNX_WHOLE_GPU -DTMNX_GPU_MULTIREGION '+marker)
+ # The reserve must not depend on whether reclamation is enabled; the
+ # option changes only when a completed GPU-side texture mirror is retired.
+ setup='''case "${TMNT_GPU_CACHE_TRIM:-0}" in
+  0) trim_flags=();;
+  1) trim_flags=(-DTMNX_GPU_ADMISSION_TRIM);;
+  *) echo "TMNT_GPU_CACHE_TRIM must be 0 or 1" >&2; exit 2;;
+esac
+'''
+ marker='-DTMNX_WHOLE_GPU -DTMNX_GPU_MULTIREGION -DTMNX_TD_TARGET -DTMNX_A8_DEPTH_EXPERIMENT'
+ script=once(script,'platform=(',setup+'platform=(')
+ script=once(script,marker,'"${trim_flags[@]}" '+marker)
  script=once(script,'nxdk-link -include:_automount_d_drive', '''# Use user-supplied compiler sources to assemble the checked-in vertex program.
 cc -O1 -std=gnu99 "$NXDK_DIR"/tools/vp20compiler/{main,nvvertparse,prog_instruction}.c -o "$obj/vp20compiler"
 "$obj/vp20compiler" "$x/render/pixel.vp" > "$obj/pixel.inl"

@@ -20,3 +20,13 @@ Run the host controls from the repository root (a POSIX host and C compiler are 
     done
 
 **Build the opt-in renderer.** The [source-only graphics build](renderer/README.md) stages the optional graphics path separately; it does not change the default target.
+
+**Texture lifetime.** A packed texture is a small descriptor plus a separate backing allocation, not a block of pixels following the descriptor. The GPU cache records both real ranges. Flushing or deleting a texture still invalidates every mirror sharing those bytes; flushing unrelated memory does not. This preserves texture resolution and does not change the CPU renderer.
+
+    cc -O2 -std=c11 xbox/experimental/texture-upload/test-backing.c -o /tmp/tmnt-backing-check
+    /tmp/tmnt-backing-check
+
+**Texture cache pressure (opt-in).** The experimental build can release its least-recently-used Xbox texture copies before a new allocation. It never discards original artwork, a texture already queued for drawing, or a display surface. The 8 MiB free-memory floor stays in place. Run `TMNT_GPU_CACHE_TRIM=1` with the experimental build command to enable it; the default is off. This is a memory policy, not a measured speedup: discarded copies may have to be uploaded again.
+
+    cc -O2 -std=c11 xbox/experimental/texture-upload/test-cache-pressure.c -o /tmp/tmnt-cache-check
+    /tmp/tmnt-cache-check
