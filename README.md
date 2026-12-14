@@ -1,10 +1,10 @@
-![TMN3DS](docs/banner.png)
+![TMNT-RS-X]
 
-# TMN3DS
+# TMNT-RS-X
 
-A port of **Teenage Mutant Ninja Turtles: Shredder's Revenge** to the Nintendo 3DS.
+A port of **Teenage Mutant Ninja Turtles: Shredder's Revenge** to the original Xbox.
 
-TMN3DS is a reimplementation of the game's engine in C. Every gameplay system is ported from the original and checked
+TMNT-RS-X is a reimplementation of the game's engine in C. Every gameplay system is ported from the original and checked
 against recordings of the real game. **It includes none of the game's files.** You make them from your own copy of the
 game (the Windows version, from Steam or the Epic Games Store) with the TMN3DS Data Builder.
 
@@ -22,31 +22,22 @@ game (the Windows version, from Steam or the Epic Games Store) with the TMN3DS D
 <p align="center">
   <img src="https://github.com/user-attachments/assets/a2cf186e-ec61-485d-a734-b6fbcb02748c" width="100%" alt="The same frame of Episode 1 on PC and on the 3DS">
   <br>
-  <em>The same frame on PC and on the 3DS. The dashed box shows the part of the PC picture that fits on the 3DS screen.</em>
 </p>
 
 ## Playing
 
 ### What you need
 
-- Any 3DS or 2DS model, original or New, with custom firmware and FBI (to install the CIA).
+- AA modded original Xbox.
 - Shredder's Revenge installed on a Windows PC, from Steam or the Epic Games Store. Survival mode also needs its
   Dimension Shellshock DLC.
 - About 2 GB of free space on the PC while building, and about 650 MB on the SD card.
 
 ### Installing
 
-1. Download `TMN3DS-<version>-windows.zip` from [Releases](https://github.com/LiamTrader43/TMN3DS/releases) and unzip it.
-2. Put your 3DS's SD card in your PC and run `TMN3DS Data Builder\TMN3DS Data Builder.exe`. The first time, Windows
-   may say "Windows protected your PC", because the program isn't signed. If it does, click **More info**, then
-   **Run anyway**. The Data Builder finds your game through Steam, and your SD card. If it doesn't (or you have the
-   Epic Games Store version), click **Change** under either one: pick the game's folder (`...\steamapps\common\TMNT`
-   on Steam, or wherever the Epic Games Launcher installed it), or a folder on your PC to copy to the SD card later.
-3. Click **Build**. It takes 5 to 15 minutes and puts the game's data in `/3ds/TMN3DS/` on the card. If you built
-   into a folder, copy the `3ds` folder in it to the root of your SD card, merging it with the one that's there.
-4. Copy `TMN3DS.cia` from the zip to your SD card, install it with FBI, and start TMN3DS from the HOME Menu.
+1. TBD
 
-Your progress is saved in `/3ds/TMN3DS/story.sav` and your options in `/3ds/TMN3DS/settings.cfg`.
+Your progress is saved in UDATA/XXXXXXX.
 
 ### Bringing over your PC save
 
@@ -96,7 +87,6 @@ The pause menu's Move List shows every move with the 3DS buttons.
 - Co-op and online play, including Survival's leaderboards.
 - Custom Game and control remapping.
 - A language option.
-- Stereoscopic 3D: normal builds ignore the 3D slider (see [The 3DS app](#the-3ds-app)).
 
 ## FAQ
 
