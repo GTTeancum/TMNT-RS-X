@@ -35,3 +35,8 @@ Run the host controls from the repository root (a POSIX host and C compiler are 
 
     cc -O2 -std=c11 xbox/experimental/texture-upload/test-reservation.c -o /tmp/tmnt-reservation-check
     /tmp/tmnt-reservation-check
+
+**Lossless indexed texture windows (opt-in).** The experimental renderer can reserve and upload only the tile-aligned source area used by queued draws, rather than a full sheet, under the same memory limits. This requires deferred uploads. See [the renderer build options](renderer/README.md#lossless-texture-windows).
+
+    cc -O2 -std=gnu11 xbox/experimental/texture-upload/test-window.c -lm -o /tmp/tmnt-window-check
+    /tmp/tmnt-window-check

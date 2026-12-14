@@ -23,3 +23,9 @@ On success the local output is `disc/default.xbe`. The script does not change th
 A successful cross-build and passing host tests do **not** establish visual parity throughout Episode 1, full speed on a 64 MiB original Xbox, or smoother audio. The GPU path stays opt-in while those are being checked. The host controls listed in [experimental graphics](../README.md) exercise material, tile and palette behavior without game assets.
 
 To test admitting all texture mirrors together before upload, prefix the same build command with `TMNT_GPU_DEFER_UPLOAD=1`. The default experimental configuration stays unchanged; use a new build folder for each setting. See [the memory policy and standalone tests](../README.md).
+
+### Lossless texture windows
+
+Add `TMNT_GPU_L8_WINDOW=1` alongside `TMNT_GPU_DEFER_UPLOAD=1` to let the renderer upload a smaller part of an indexed texture when a complete set of full sheets does not fit. This does **not** resize or downsample artwork. The renderer keeps the original texels, palette, draw order, and depth. It checks every draw that would use a cropped sheet; if their sampling coordinates cannot be preserved, the ordinary full sheet or CPU renderer remains available. Reused or moving windows may still incur uploads.
+
+The options are off by default. An instrumented test matched the CPU reference and the displayed 640×480 picture on two actual Episode 1 combat frames in a 64 MiB emulator. The sampled menu stayed on the CPU. These are individual fidelity checks, not proof of overall performance or stock hardware speed.

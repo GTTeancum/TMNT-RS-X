@@ -1,0 +1,157 @@
+--- a/render/whole.inl
++++ b/render/whole.inl
+@@ -11,6 +11,10 @@
+ #include "whole-api.h"
+ #include "fractional.h"
+ #include "tile-upload.h"
++#include "window.h"
++#ifndef TMNX_GPU_L8_WINDOW
++#error Optional L8 aperture test only
++#endif
+ #include "patch-tiles.h"
+ #include "pal-lease.h"
+ #include "fallback-bucket.h"
+@@ -35,6 +39,7 @@
+ typedef struct {
+   const void *ptr; TmxTexBacking backing; C3D_Tex shape; uint32_t id,age,bytes,count,used[8],colors[256];
+   uint8_t *nv; bool bad,selected;
++  TxWindow physical; /* Zero for a full backing. */
+ } WTex;
+ static struct {
+   bool frame, collecting, dirtyGPU, failed, started, flushing;
+@@ -179,6 +184,19 @@
+   return r;
+ }
+ static uint16_t wrefs[NVL_VERTEX_COMMANDS];
++static WCrop wr[NVL_VERTEX_COMMANDS];
++typedef struct{float u0,v0,u1,v1;} WNewUV;
++static bool wrebased(unsigned i,TxWindow q,WCrop b,WNewUV*uv){
++ const C3D_Tex*t=&wgpu.tex[i].shape;
++ if(t->fmt!=GPU_L8||!q.w||b.x0<q.x||b.y0<q.y||b.x1>=q.x+q.w||b.y1>=q.y+q.h)return false;
++ for(unsigned j=0;j<wn;j++){
++   if(wrefs[j]!=i)continue;
++   const Nv2Draw*d=&wq[j].spec;const bool sw=(d->mask&NV2_SWAP_UV)!=0;
++   if(!tmxWindowAxis((unsigned)(d->x1-d->x0),sw?t->height:t->width,sw?q.y:q.x,sw?q.h:q.w,d->u0,d->u1,&uv[j].u0,&uv[j].u1)||
++      !tmxWindowAxis((unsigned)(d->y1-d->y0),sw?t->width:t->height,sw?q.x:q.y,sw?q.w:q.h,d->v0,d->v1,&uv[j].v0,&uv[j].v1))return false;
++ }
++ return true;
++}
+ enum { W_REF_SOLID=WT };
+ static bool wconvert(WTex *p,uint8_t *dest,unsigned *written){
+   if(written)*written=0;
+@@ -247,6 +265,19 @@
+   nvl_drv_free(p->nv);wgpu.bytes-=p->bytes;p->nv=NULL;p->bytes=0;
+   return true;
+ }
++static bool wwindowNeed(TxMirror*m,const TxWindow*w,bool*replace,unsigned free,unsigned aux,TxNeed*out){
++ if(!free)return false;
++ for(unsigned i=0;i<WT;i++){
++    const WTex*p=wgpu.tex+i;const TxWindow q=w[i],old=p->physical;
++    if(!p->ptr)continue;
++    replace[i]=p->selected&&p->nv&&(old.x!=q.x||old.y!=q.y||old.w!=q.w||old.h!=q.h);
++    if(replace[i])free+=p->bytes;
++    unsigned full=(unsigned)p->shape.width*p->shape.height;
++    m[i]=(TxMirror){p->selected?(q.w?q.w*q.h:full):p->nv?p->bytes:full,
++                        p->selected,p->nv&&!replace[i]};
++ }
++ return txpCheck(m,WT,free,WKEEP,WCAP,aux,out);
++}
+ static bool wcommitTexturePlan(bool needPatch,uint32_t epoch){
+   if(!wgpu.started||wgpu.failed)return false;
+   const uint64_t begin=svcGetSystemTick();
+@@ -258,16 +289,42 @@
+     if(j>=WT||!wgpu.tex[j].selected||!wgpu.tex[j].ptr||wgpu.tex[j].bad)return false;
+   }
+   const unsigned aux=(needSolid?TXP_PAGE:0)+(needPatch&&!hiddenPatch?TMNX_PATCH_MAX_BYTES:0);
+-  TxMirror m[WT]={0};unsigned request[WT+2],at[WT],n=0;
++  TxMirror m[WT]={0};TxWindow chosen[WT]={0};
++  unsigned request[WT+2],at[WT],n=0;
++  WCrop full[WT]={0};bool touched[WT]={0},replace[WT]={0};WNewUV uv[NVL_VERTEX_COMMANDS];
++  for(unsigned j=0;j<wn;j++){
++    unsigned k=wrefs[j];if(k>=WT)continue;
++    WCrop b=wr[j],*q=full+k;
++    if(!touched[k]){*q=b;touched[k]=true;}
++    else{if(b.x0<q->x0)q->x0=b.x0;if(b.y0<q->y0)q->y0=b.y0;
++         if(b.x1>q->x1)q->x1=b.x1;if(b.y1>q->y1)q->y1=b.y1;}
++  }
++  for(unsigned i=0;i<WT;i++){
++    const WTex*p=wgpu.tex+i;
++    if(touched[i]&&p->nv&&wrebased(i,p->physical,full[i],uv))chosen[i]=p->physical;
++  }
++  TxNeed need;
++  if(!wwindowNeed(m,chosen,replace,nvl_drv_room(),aux,&need)){
++    for(unsigned i=0;i<WT;i++){
++      const WTex*p=wgpu.tex+i;const WCrop b=full[i];
++      if(!touched[i]||chosen[i].w||p->shape.fmt!=GPU_L8||(p->nv&&!p->physical.w))continue;
++      TxWindow q;unsigned sw=p->shape.width,sh=p->shape.height;
++      if(!tmxWindowFit(b.x0,b.x1,b.y0,b.y1,sw,sh,&q)||txpPages(q.w*q.h)*2>txpPages(sw*sh))continue;
++      if(!wrebased(i,q,b,uv))continue;
++      chosen[i]=q;
++    }
++    if(!wwindowNeed(m,chosen,replace,nvl_drv_room(),aux,&need))return false;
++  }
++  if(tmnxTextureEpoch()!=epoch)return false;
+   for(unsigned i=0;i<WT;i++){
+     WTex*p=wgpu.tex+i;
+-    if(!p->ptr)continue;
+-    unsigned payload=(unsigned)p->shape.width*p->shape.height;
+-    m[i]=(TxMirror){payload,p->selected,p->nv!=NULL};
+-    if(p->selected&&!p->nv){at[n]=i;request[n++]=payload;}
+-  }
+-  TxNeed need;
+-  if(!txpCheck(m,WT,nvl_drv_room(),WKEEP,WCAP,aux,&need))return false;
++    /* Last submission fenced before returning; current frame has not submitted.
++       Only old texture mirrors, never targets/scanouts/CPU source. */
++    if(replace[i]){
++      nvl_drv_free(p->nv);wgpu.bytes-=p->bytes;p->nv=NULL;p->bytes=0;p->physical=(TxWindow){0};
++    }
++    if(p->selected&&!p->nv){at[n]=i;request[n++]=m[i].payload;}
++  }
+   const unsigned nm=n,si=n;
+   if(needSolid)request[n++]=64;
+   const unsigned pi=n;
+@@ -285,7 +342,13 @@
+   unsigned payloadBytes=0;
+   for(unsigned i=0;i<nm;i++){
+     unsigned written=0;
+-    const bool converted=wconvert(wgpu.tex+at[i],dest[i],&written);
++    const unsigned j=at[i];const TxWindow q=chosen[j];const C3D_Tex*t=&wgpu.tex[j].shape;
++    bool converted;
++    if(q.w){
++      td_use(t);
++      converted=tmxWindowUpload(dest[i],t->data,td_current,t->width,t->height,&q,tmnxAudioServiceDuringDraw);
++      if(converted)written=q.w*q.h;
++    }else converted=wconvert(wgpu.tex+j,dest[i],&written);
+     payloadBytes+=written;
+     if(!converted)goto abort_measured;
+   }
+@@ -294,11 +357,18 @@
+   if(n)nvl_drv_before(NULL);
+   for(unsigned i=0;i<nm;i++){
+     WTex*p=wgpu.tex+at[i];p->nv=dest[i];
+-    p->bytes=txpPages(request[i]);wgpu.bytes+=p->bytes;
++    p->bytes=txpPages(request[i]);wgpu.bytes+=p->bytes;p->physical=chosen[at[i]];
+   }
+   if(needSolid)wsolid=dest[si];
+   if(needPatch&&!hiddenPatch)hiddenPatch=dest[pi];
+-  for(unsigned i=0;i<wn;i++)wq[i].texels=wrefs[i]==W_REF_SOLID?wsolid:wgpu.tex[wrefs[i]].nv;
++  for(unsigned i=0;i<wn;i++){
++    unsigned k=wrefs[i];
++    wq[i].texels=k==W_REF_SOLID?wsolid:wgpu.tex[k].nv;
++    if(k<WT&&chosen[k].w){
++       wq[i].width=(uint16_t)chosen[k].w;wq[i].height=(uint16_t)chosen[k].h;
++       wq[i].spec.u0=uv[i].u0;wq[i].spec.v0=uv[i].v0;wq[i].spec.u1=uv[i].u1;wq[i].spec.v1=uv[i].v1;
++    }
++  }
+   wgpu.total.upload_bytes+=payloadBytes;
+   if(n)wgpu.total.uploads+=svcGetSystemTick()-begin;
+   if(wgpu.bytes>wgpu.total.resident_high)wgpu.total.resident_high=wgpu.bytes;
+@@ -526,7 +596,7 @@
+     if(vp==TMNX_PAL_NONE)return 12;
+     draw.pal=vp;
+   }
+-  wrefs[wn]=(uint16_t)(g-wgpu.tex);wq[wn++]=(NvlQueued){draw,t->width,t->height,(uint8_t)fmt,NULL};
++  wr[wn]=sampled;wrefs[wn]=(uint16_t)(g-wgpu.tex);wq[wn++]=(NvlQueued){draw,t->width,t->height,(uint8_t)fmt,NULL};
+   g->selected=true;
+   return 0;
+ }

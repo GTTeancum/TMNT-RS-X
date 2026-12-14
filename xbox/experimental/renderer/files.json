@@ -11,6 +11,7 @@
     "render/texture-owner.inl": "3d18def81052d857e1d1ac1dbf2c71a35cace29284355ba2df436c9963e3c6eb",
     "render/whole-api.h": "dfa9c5a001f5e8fcac205c767af042ae4d32fdec541b661b3951ea4f5fa38eea",
     "render/whole.inl": "4cdebbd1b132ae8524cebc15dc3c58b973e5a8a9e4957002c047dd43b54c0c7a",
+    "render/window.h": "5fd0529288ac8c1367aa211c5675ebeff966ca032aaa310822417501dbe1e4a0",
     "render/wire.h": "93e61d20730a800f5f81c01e77b80d52a0dd5eece2bfed2ce19cd0d89df524e9"
   },
   "base": {
@@ -55,8 +56,11 @@
     "render/tile-upload.h": "432c63187f8610a583caa087b406f3387f3035bdeaf56caad5375a30c97b15b0",
     "render/whole-api.h": "dfa9c5a001f5e8fcac205c767af042ae4d32fdec541b661b3951ea4f5fa38eea",
     "render/whole.inl": "4cdebbd1b132ae8524cebc15dc3c58b973e5a8a9e4957002c047dd43b54c0c7a",
+    "render/window.h": "5fd0529288ac8c1367aa211c5675ebeff966ca032aaa310822417501dbe1e4a0",
     "render/wire.h": "93e61d20730a800f5f81c01e77b80d52a0dd5eece2bfed2ce19cd0d89df524e9",
     "src/runtime.c": "98f02649008d2d52bfe0543479a2498d3c99e32ac5d48a9eb3dc4d3d24354ad5"
   },
-  "version": 1
+  "version": 1,
+  "window_output": "3f17e3b6d1d401a6f7403acfa70072e3345ad278aff14f4880d400a5c5b02631",
+  "window_patch": "3bcee936884c5f3371701415bdebc8d521422e267c650daa1b8f8947f557212e"
 }
