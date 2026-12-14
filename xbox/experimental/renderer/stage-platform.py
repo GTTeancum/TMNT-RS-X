@@ -4,7 +4,7 @@
 the working copy or the user-supplied Xbox SDK. Hashes can be regenerated on
 deliberate source updates; a failed comparison leaves the normal build alone.
 """
-import argparse, hashlib, json, pathlib, shutil, subprocess, sys
+import argparse, hashlib, json, os, pathlib, shutil, subprocess, sys
 P=pathlib.Path
 HERE=P(__file__).resolve().parent;META=HERE/'files.json'
 def need(ok,detail):
@@ -36,6 +36,14 @@ def main(xbox,out):
  for n in meta['add']:shutil.copyfile(HERE/'code'/path(n),out/path(n))
  for n in meta['shared']:shutil.copyfile(xbox/'experimental'/path(n),out/'render'/P(n).name)
  for n,sha in meta['staged'].items():exact(out/path(n),sha)
+ # Never modify the selected backend in place. This alternate transaction
+ # affects only the separate opt-in renderer's fresh stage.
+ deferred=os.environ.get('TMNT_GPU_DEFER_UPLOAD','0')
+ need(deferred in ('0','1'),'TMNT_GPU_DEFER_UPLOAD must be 0 or 1')
+ if deferred=='1':
+  exact(HERE/'deferred-upload.patch',meta['deferred_patch'])
+  subprocess.run(['patch','--batch','--fuzz=0','--forward','-s','-p1','-i',str(HERE/'deferred-upload.patch')],cwd=out,check=True)
+  for n,h in meta['deferred_output'].items():exact(out/path(n),h)
  # The original build script still compiles and links every ordinary shared
  # game unit, original mixer, filesystem and controller logic. Only compile
  # graphics and their explicit dependencies in experimental mode.
@@ -52,7 +60,7 @@ esac
 '''
  marker='-DTMNX_WHOLE_GPU -DTMNX_GPU_MULTIREGION -DTMNX_TD_TARGET -DTMNX_A8_DEPTH_EXPERIMENT'
  script=once(script,'platform=(',setup+'platform=(')
- script=once(script,marker,'"${trim_flags[@]}" '+marker)
+ script=once(script,marker,('-DTMNX_GPU_DEFER_UPLOAD ' if deferred=='1' else '')+'"${trim_flags[@]}" '+marker)
  script=once(script,'nxdk-link -include:_automount_d_drive', '''# Use user-supplied compiler sources to assemble the checked-in vertex program.
 cc -O1 -std=gnu99 "$NXDK_DIR"/tools/vp20compiler/{main,nvvertparse,prog_instruction}.c -o "$obj/vp20compiler"
 "$obj/vp20compiler" "$x/render/pixel.vp" > "$obj/pixel.inl"

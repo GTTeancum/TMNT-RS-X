@@ -30,3 +30,8 @@ Run the host controls from the repository root (a POSIX host and C compiler are 
 
     cc -O2 -std=c11 xbox/experimental/texture-upload/test-cache-pressure.c -o /tmp/tmnt-cache-check
     /tmp/tmnt-cache-check
+
+**Deferred texture uploads (opt-in).** Set `TMNT_GPU_DEFER_UPLOAD=1` for the experimental renderer. It checks the complete frame's draw list and original texture metadata first. It reserves every new GPU texture before copying any texture pixels; on insufficient space or a failed reservation, it releases temporary reservations and uses the existing CPU renderer. It keeps the 6 MiB mirror cap, 8 MiB free-memory floor, source art and draw order. In this mode, bounded reclamation of unqueued GPU copies is part of the reservation policy; no separate trim option is necessary. A drawing or device failure after copying may still incur upload work. This is not a hardware speed claim.
+
+    cc -O2 -std=c11 xbox/experimental/texture-upload/test-reservation.c -o /tmp/tmnt-reservation-check
+    /tmp/tmnt-reservation-check

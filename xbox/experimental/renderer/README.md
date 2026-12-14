@@ -21,3 +21,5 @@ On success the local output is `disc/default.xbe`. The script does not change th
 * Frames with unsupported state, unavailable memory, excess work or unqualified source lifetimes use the cached CPU path in original draw order. CPU and GPU display buffers are separate. The public build does not pause play to compare pixels, capture the screen or drive a controller.
 
 A successful cross-build and passing host tests do **not** establish visual parity throughout Episode 1, full speed on a 64 MiB original Xbox, or smoother audio. The GPU path stays opt-in while those are being checked. The host controls listed in [experimental graphics](../README.md) exercise material, tile and palette behavior without game assets.
+
+To test admitting all texture mirrors together before upload, prefix the same build command with `TMNT_GPU_DEFER_UPLOAD=1`. The default experimental configuration stays unchanged; use a new build folder for each setting. See [the memory policy and standalone tests](../README.md).
