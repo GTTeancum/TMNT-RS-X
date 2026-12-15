@@ -1,0 +1,18 @@
+--- a/xbox/tools/build.sh
++++ b/xbox/tools/build.sh
+@@ -18,6 +18,15 @@
+ for f in "${libs[@]}" "$NXDK_DIR/tools/cxbe/cxbe"; do [[ -f "$f" ]] || { echo "Missing $(basename "$f"); run make -C xbox sdk-libs with the SDK toolchain active." >&2; exit 2; }; done
+ mkdir -p "$build/obj" "$build/disc"
+ obj="$build/obj"; stage="$build/stage"
++case "${TMNT_SDL_ATOMICS:-sdk}" in
++  sdk) ;;
++  native32)
++    python3 "$x/experimental/native-atomics/stage.py" "$NXDK_DIR" "$obj/libSDL2-native32.lib"
++    sdl_index=$(("${#libs[@]}" - 1))
++    [[ ${libs[$sdl_index]} == "$lib/libSDL2.lib" ]] || { echo 'Unexpected SDL link order' >&2; exit 2; }
++    libs[$sdl_index]="$obj/libSDL2-native32.lib" ;;
++  *) echo "TMNT_SDL_ATOMICS must be sdk or native32" >&2; exit 2 ;;
++esac
+ python3 "$x/tools/stage-sdk-video.py" "$lib/hal/video.c" "$obj/hal_single_scanout.c"
+ python3 "$x/tools/stage-sdk-audio.py" "$lib/hal/audio.c" "$sdl/src/audio/xbox/SDL_xboxaudio.c" "$obj"
+ case "${AUDIO_BACKEND:-analog}" in
