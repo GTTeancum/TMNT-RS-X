@@ -1,0 +1,32 @@
+--- a/render/lane-kernels.inl
++++ b/render/lane-kernels.inl
+@@ -4,6 +4,9 @@
+ #include <mmintrin.h>
+ #ifdef TMNX_PACKED_NEAREST_SPANS
+ #include "packed-span.inl"
++#ifdef TMNX_PACKED_ROWPLAN
++#include "packed-rowplan.inl"
++#endif
+ #endif
+ /* Width is a deliberate alias-safe, unaligned x86 load. Freestanding
+  * NXDK must not expand this into two calls to the libc memcpy loop. */
+@@ -46,10 +49,19 @@
+         unsigned n;
+         const TmTd*m=td_current;
+         if(tmnxPackedRuns(m,t->width,xOff,width,runs,&n)) {
++#ifdef TMNX_PACKED_ROWPLAN
++            TmnxRowPlan plan;
++            tmnxRowPlanInit(&plan,xOff,width,m);
++#endif
+             for(int y=yt;y<yb;y++){
+                 uint32_t *c=color+y*stride+xl,*p=z+y*stride+xl;
++#ifdef TMNX_PACKED_ROWPLAN
++                if(alphaReq)tmnxPlanClipDepth(&plan,m,pal,c,p,n,runs,rowMap[y-yt],vDepth);
++                else tmnxPlanWriteDepth(&plan,m,pal,c,p,n,runs,rowMap[y-yt],vDepth);
++#else
+                 if(alphaReq)tmnxPackedDrawAlphaDepthClip(m,pal,c,p,n,m->mask,xOff,runs,rowMap[y-yt],vDepth);
+                 else tmnxPackedDrawZeroAlphaDepth(m,pal,c,p,n,m->mask,xOff,runs,rowMap[y-yt],vDepth);
++#endif
+             }
+             return true;
+         }
