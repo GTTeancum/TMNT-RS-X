@@ -1,0 +1,34 @@
+--- a/render/lane-kernels.inl
++++ b/render/lane-kernels.inl
+@@ -2,6 +2,9 @@
+  * depth/color kernels. Never changes draw order, filtering or coverage. */
+ #if defined(TMNX_RASTER_LANES) && defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
+ #include <mmintrin.h>
++#ifdef TMNX_PACKED_NEAREST_SPANS
++#include "packed-span.inl"
++#endif
+ /* Width is a deliberate alias-safe, unaligned x86 load. Freestanding
+  * NXDK must not expand this into two calls to the libc memcpy loop. */
+ typedef struct __attribute__((packed,may_alias)){ __m64 value; } LanePair;
+@@ -37,6 +40,21 @@
+             rowMap[y-yt]=tiledY(sy,t->width);
+         }
+     }
++#ifdef TMNX_PACKED_NEAREST_SPANS
++    if(td_current&&!packed&&!useZ&&writeC&&width*(unsigned)(yb-yt)>=2048u) {
++        TmnxPackedRun runs[256];
++        unsigned n;
++        const TmTd*m=td_current;
++        if(tmnxPackedRuns(m,t->width,xOff,width,runs,&n)) {
++            for(int y=yt;y<yb;y++){
++                uint32_t *c=color+y*stride+xl,*p=z+y*stride+xl;
++                if(alphaReq)tmnxPackedDrawAlphaDepthClip(m,pal,c,p,n,m->mask,xOff,runs,rowMap[y-yt],vDepth);
++                else tmnxPackedDrawZeroAlphaDepth(m,pal,c,p,n,m->mask,xOff,runs,rowMap[y-yt],vDepth);
++            }
++            return true;
++        }
++    }
++#endif
+     const uint8_t *base=t->data;
+     const __m64 all=_mm_set1_pi32(-1),sgn=_mm_set1_pi32((int)0x80000000u);
+     const __m64 newZ=_mm_set1_pi32(vDepth),lim=_mm_set1_pi32(zMax);
