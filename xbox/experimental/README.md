@@ -45,3 +45,8 @@ Run the host controls from the repository root (a POSIX host and C compiler are 
 
     cc -std=c11 -O2 xbox/experimental/texture-upload/test-pressure.c -o /tmp/tmnt-pressure-check
     /tmp/tmnt-pressure-check
+
+**Bounded command queue (opt-in).** The experimental GPU driver can reuse retired FIFO space between frames. See the [renderer options](renderer/README.md#bounded-command-queue-opt-in). To exercise the conservative batch bounds independently:
+
+    cc -std=c11 -O2 xbox/experimental/renderer/test-fifo.c -o /tmp/tmnt-fifo-test
+    /tmp/tmnt-fifo-test

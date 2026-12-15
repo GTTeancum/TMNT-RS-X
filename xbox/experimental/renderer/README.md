@@ -31,3 +31,7 @@ Add `TMNT_GPU_L8_WINDOW=1` alongside `TMNT_GPU_DEFER_UPLOAD=1` to let the render
 The options are off by default. An instrumented test matched the CPU reference and the displayed 640×480 picture on two actual Episode 1 combat frames in a 64 MiB emulator. The sampled menu stayed on the CPU. These are individual fidelity checks, not proof of overall performance or stock hardware speed.
 
 For an additional cache-pressure experiment, set `TMNT_GPU_REDUCE_EVICTIONS=1` together with both window options above. If the normal full-sheet plan fits only by discarding idle texture copies, this option tries the largest lossless savings first. It probes at most six candidates, keeps the original sampling checks, and never lowers the 8 MiB reserve. It is off by default. Host allocator tests are not whole-game timing or an Xbox certification.
+
+### Bounded command queue (opt-in)
+
+Set `TMNT_GPU_PACKET_QUEUE=1` to append each retired sprite batch to the existing 128 KiB command buffer rather than resetting it unconditionally. The producer reserves a wrap word and restores the drawing target before the next batch. It still waits for the GPU before reusing memory and keeps the displayed page separate. This changes submission, not texture fidelity, simulation, or audio. It is off by default; it is not a stock-console performance claim.

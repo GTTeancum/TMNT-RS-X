@@ -1,0 +1,120 @@
+--- a/render/driver.c
++++ b/render/driver.c
+@@ -8,9 +8,18 @@
+ #include <stdint.h>
+ #include "driver.h"
+ #include "whole-api.h"
++#include "fifo-budget.h"
+ static void *nvPage[2];
+ static unsigned nvPageNext;
++#ifdef TMNX_GPU_FIFO_APPEND
++static uint32_t *fifoHead;
++static unsigned fifoUsed;
++#endif
++#ifdef TMNX_GPU_RESTORE_NEXT
++static bool scanoutContext;
++#endif
+ static uint32_t *finishDisplay(uint32_t*,unsigned,unsigned);
++static uint32_t *restoreOffscreen(uint32_t *);
+ extern uint64_t svcGetSystemTick(void);
+ extern void *nvlOffscreenDepth(void);
+ extern unsigned nvlOffscreenDmaBytes(void);
+@@ -109,13 +118,19 @@
+       nvl_drv_free(nvPage[0]); nvl_drv_free(nvPage[1]);nvl_drv_free(vertices);nvl_drv_free(gpuPal);return false;
+     }
+     vDisplay=vertices+NVL_VERTEX_COMMANDS*4;
+-    pb_size(128u*1024u);
++    pb_size(NvfBytes);
+     int ret=pb_init();
+     if(ret){DbgPrint("TMNXGPU|bootstrap_failed|pb=%d\n",ret);nvl_drv_free(vertices);nvl_drv_free(gpuPal);nvl_drv_free(nvPage[0]); nvl_drv_free(nvPage[1]);poisoned=true;return false;}
+     if(!pb_back_buffer()||!nvlOffscreenDepth()||pb_back_buffer_height()!=240||pb_back_buffer_pitch()!=1600||!startShader()){
+         /* Pointer addresses are unpublished, never use them for the CPU game. */
+         DbgPrint("TMNXGPU|setup_failed\n");poisoned=true;return false;
+     }
++#ifdef TMNX_GPU_FIFO_APPEND
++    fifoHead=NULL;fifoUsed=0;
++#endif
++#ifdef TMNX_GPU_RESTORE_NEXT
++    scanoutContext=false;
++#endif
+     initialized=true;
+     *rawrgba=(uint32_t*)pb_back_buffer();*rawD24=nvlOffscreenDepth();
+     if(physicalBytes)*physicalBytes=nvlOffscreenDmaBytes();
+@@ -159,9 +174,34 @@
+     vDisplay[1]=(GpuVert){640,48,0,1,400,0,0,1};
+     vDisplay[2]=(GpuVert){640,432,0,1,400,240,0,1};
+     vDisplay[3]=(GpuVert){0,432,0,1,0,240,0,1};
++    const unsigned next=nvPageNext^1u, dst=pa(nvPage[next]);
++    if((VIDEOREG(0x00600800u)&0x03ffffffu)==dst){poisoned=true;return false;}
+     nvl_drv_before(NULL);
++#ifdef TMNX_GPU_FIFO_APPEND
++    /* A successful previous call retired the single producer's complete
++       packet. Both scanout owners use direct CRTC, never PBKit producers. */
++    const unsigned fifoBound=nvfBound(n);
++    if(!fifoBound){poisoned=true;return false;}
++    const bool wrap=!fifoHead||nvfWrap(fifoUsed,fifoBound);
++    if(wrap){
++        pb_reset();
++        if(pb_busy()){poisoned=true;return false;}
++        fifoUsed=0;
++    }
++    uint32_t *packet=pb_begin();
++    if(!fifoHead)fifoHead=packet;
++    if(packet!=fifoHead+fifoUsed){poisoned=true;return false;}
++    uint32_t *p=packet;
++#else
+     pb_reset();
+-    uint32_t*p=pb_begin();
++    uint32_t *p=pb_begin();
++#endif
++#ifdef TMNX_GPU_RESTORE_NEXT
++    /* Last frame proved completion before handing its separate scanout
++       page to the HAL. Canonical logical state is needed only now, after
++       that release; read-only logical probes use backing pointers. */
++    if(scanoutContext)p=restoreOffscreen(p);
++#endif
+     if(whole){
+         p=pb_push1(p,NV097_SET_COLOR_MASK,0x01010101u);
+         p=pb_push1(p,NV097_SET_DEPTH_MASK,1u);
+@@ -201,12 +241,21 @@
+         p=pb_push1(p,0x40000000|NV097_DRAW_ARRAYS,(3u<<24)|(i*4u));
+         p=pb_push1(p,NV097_SET_BEGIN_END,NV097_SET_BEGIN_END_OP_END);
+     }
+-    const unsigned next=nvPageNext^1u, dst=pa(nvPage[next]);
+-    if((VIDEOREG(0x00600800u)&0x03ffffffu)==dst){poisoned=true;return false;}
+     p=finishDisplay(p,pa(pb_back_buffer()),dst);
+-    p=pb_push1(p,NV097_WAIT_FOR_IDLE,0);pb_end(p);
++    p=pb_push1(p,NV097_WAIT_FOR_IDLE,0);
++#ifdef TMNX_GPU_FIFO_APPEND
++    const unsigned words=(unsigned)(p-packet);
++    if(words>fifoBound){poisoned=true;return false;}
++#endif
++    pb_end(p);
+     if(pack_ticks)*pack_ticks=svcGetSystemTick()-begin;
+     if(!waitIdle()){poisoned=true;return false;}
++#ifdef TMNX_GPU_FIFO_APPEND
++    fifoUsed+=words;
++#endif
++#ifdef TMNX_GPU_RESTORE_NEXT
++    scanoutContext=true;
++#endif
+     *screen=dst;nvPageNext=next;
+     return true;
+ }
+@@ -283,9 +332,14 @@
+     p=pb_push1(p,NV097_SET_BEGIN_END,NV097_SET_BEGIN_END_OP_QUADS);
+     p=pb_push1(p,0x40000000|NV097_DRAW_ARRAYS,(3u<<24)|(4u*NVL_VERTEX_COMMANDS));
+     p=pb_push1(p,NV097_SET_BEGIN_END,NV097_SET_BEGIN_END_OP_END);
++#ifndef TMNX_GPU_RESTORE_NEXT
+     p=pb_push1(p,NV097_WAIT_FOR_IDLE,0);
+-    /* Restore immediately for next proved offscreen frame, not via SDK
+-       draw-buffer routine that would reset integer depth to W. */
++    p=restoreOffscreen(p);
++#endif
++    return p;
++}
++static uint32_t *restoreOffscreen(uint32_t *p){
++    /* Restore explicitly, rather than an SDK call resetting integer depth. */
+     p=drawSurface(p,9,0u,400,240,1600);
+     p=clipDisplay(p,400,240);
+     p=pb_push1(p,NV097_SET_COMBINER_SPECULAR_FOG_CW1,0x00001800u);

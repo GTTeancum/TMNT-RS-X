@@ -58,6 +58,12 @@ def main(xbox,out):
   exact(HERE/'pressure-window.patch',meta['pressure_patch'])
   subprocess.run(['patch','--batch','--fuzz=0','--forward','-s','-p1','-i',str(HERE/'pressure-window.patch')],cwd=out,check=True)
   exact(out/'render/whole.inl',meta['pressure_output'])
+ queue=os.environ.get('TMNT_GPU_PACKET_QUEUE','0')
+ need(queue in ('0','1'),'TMNT_GPU_PACKET_QUEUE must be 0 or 1')
+ if queue=='1':
+  exact(HERE/'bounded-queue.patch',meta['queue_patch'])
+  subprocess.run(['patch','--batch','--fuzz=0','--forward','-s','-p1','-i',str(HERE/'bounded-queue.patch')],cwd=out,check=True)
+  exact(out/'render/driver.c',meta['queue_output'])
  # The original build script still compiles and links every ordinary shared
  # game unit, original mixer, filesystem and controller logic. Only compile
  # graphics and their explicit dependencies in experimental mode.
@@ -84,6 +90,8 @@ nxdk-cc "${flags[@]}" -O2 -DTMNX_SINGLE_ARGB -I"$obj" -c "$x/render/driver.c" -o
 objects+=("$obj/pbkit-offscreen.obj" "$obj/graphics-driver.obj")
 nxdk-link -include:_automount_d_drive''')
  shutil.copyfile(HERE/'stage-offscreen.py',out/'tools/stage-offscreen.py')
+ if queue=='1':
+  script=once(script,'-DTMNX_SINGLE_ARGB -I"$obj"','-DTMNX_SINGLE_ARGB -DTMNX_GPU_FIFO_APPEND -DTMNX_GPU_RESTORE_NEXT -I"$obj"')
  (out/'tools/build.sh').write_text(script)
 if __name__=='__main__':
  ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('xbox',type=P);ap.add_argument('out',type=P);a=ap.parse_args()
