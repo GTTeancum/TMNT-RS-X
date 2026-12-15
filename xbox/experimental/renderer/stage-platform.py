@@ -51,6 +51,13 @@ def main(xbox,out):
   exact(HERE/'texture-window.patch',meta['window_patch'])
   subprocess.run(['patch','--batch','--fuzz=0','--forward','-s','-p1','-i',str(HERE/'texture-window.patch')],cwd=out,check=True)
   exact(out/'render/whole.inl',meta['window_output'])
+ pressure=os.environ.get('TMNT_GPU_REDUCE_EVICTIONS','0')
+ need(pressure in ('0','1') and (pressure=='0' or window=='1'),
+      'TMNT_GPU_REDUCE_EVICTIONS=1 requires TMNT_GPU_L8_WINDOW=1 and TMNT_GPU_DEFER_UPLOAD=1')
+ if pressure=='1':
+  exact(HERE/'pressure-window.patch',meta['pressure_patch'])
+  subprocess.run(['patch','--batch','--fuzz=0','--forward','-s','-p1','-i',str(HERE/'pressure-window.patch')],cwd=out,check=True)
+  exact(out/'render/whole.inl',meta['pressure_output'])
  # The original build script still compiles and links every ordinary shared
  # game unit, original mixer, filesystem and controller logic. Only compile
  # graphics and their explicit dependencies in experimental mode.

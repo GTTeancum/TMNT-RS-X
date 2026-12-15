@@ -1,0 +1,53 @@
+--- a/render/whole.inl
++++ b/render/whole.inl
+@@ -12,6 +12,7 @@
+ #include "fractional.h"
+ #include "tile-upload.h"
+ #include "window.h"
++#include "pressure-window.h"
+ #ifndef TMNX_GPU_L8_WINDOW
+ #error Optional L8 aperture test only
+ #endif
+@@ -278,6 +279,28 @@
+  }
+  return txpCheck(m,WT,free,WKEEP,WCAP,aux,out);
+ }
++/* No GC/scene mutation. Choose smaller not-yet-resident sheets if doing so
++   can avoid an eviction already predicted by the unmodified batch plan. */
++static unsigned wcutIdlePressure(TxWindow *chosen,const WCrop*full,const bool*touched,
++                                 WNewUV*uv,unsigned target){
++  if(!target)return 0;
++  unsigned saved[WT]={0},applied=0;
++  for(unsigned i=0;i<WT;i++){
++    const WTex*p=wgpu.tex+i;
++    if(!touched[i]||chosen[i].w||p->shape.fmt!=GPU_L8||(p->nv&&!p->physical.w))continue;
++    const WCrop b=full[i];const unsigned sw=p->shape.width,sh=p->shape.height;TxWindow q;
++    if(tmxWindowFit(b.x0,b.x1,b.y0,b.y1,sw,sh,&q))
++      saved[i]=txwSavings(txpPages(sw*sh),txpPages(q.w*q.h));
++  }
++  for(unsigned n=0;n<TXW_MAX_PROBES&&applied<target;n++){
++    unsigned pay=0,i=txwPressureNext(saved,WT,&pay);if(i==TXW_NO_SLOT)break;
++    const WCrop b=full[i];const WTex*p=wgpu.tex+i;TxWindow q;
++    if(!tmxWindowFit(b.x0,b.x1,b.y0,b.y1,p->shape.width,p->shape.height,&q))continue;
++    if(!wrebased(i,q,b,uv))continue;
++    chosen[i]=q;applied+=pay;
++  }
++  return applied;
++}
+ static bool wcommitTexturePlan(bool needPatch,uint32_t epoch){
+   if(!wgpu.started||wgpu.failed)return false;
+   const uint64_t begin=svcGetSystemTick();
+@@ -314,6 +337,13 @@
+       chosen[i]=q;
+     }
+     if(!wwindowNeed(m,chosen,replace,nvl_drv_room(),aux,&need))return false;
++  }
++  else if(wcutIdlePressure(chosen,full,touched,uv,txwPressureTarget(need.extraFree,need.extraCap))){
++    /* No writes or evictions have taken place. Recompute against real free
++       pages rather than crediting the proposed savings to the allocator. */
++    if(!wwindowNeed(m,chosen,replace,nvl_drv_room(),aux,&need)){
++      return false;
++    }
+   }
+   if(tmnxTextureEpoch()!=epoch)return false;
+   for(unsigned i=0;i<WT;i++){

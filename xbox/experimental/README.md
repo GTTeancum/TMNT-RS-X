@@ -40,3 +40,8 @@ Run the host controls from the repository root (a POSIX host and C compiler are 
 
     cc -O2 -std=gnu11 xbox/experimental/texture-upload/test-window.c -lm -o /tmp/tmnt-window-check
     /tmp/tmnt-window-check
+
+**Bounded eviction reduction (opt-in).** The texture-window planner can try smaller uploads before discarding already-resident pages. It is independent of gameplay and applies across scenes. See the [renderer options](renderer/README.md#lossless-texture-windows).
+
+    cc -std=c11 -O2 xbox/experimental/texture-upload/test-pressure.c -o /tmp/tmnt-pressure-check
+    /tmp/tmnt-pressure-check
