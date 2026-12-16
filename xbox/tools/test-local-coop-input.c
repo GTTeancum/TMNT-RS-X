@@ -3,8 +3,96 @@
 #include <stdio.h>
 #include "tmnx-local-party.h"
 
+/* Only the public SDK fields used by the resolver, with synthetic topology.
+ * The actual Xbox compile type-checks that same adapter against pinned nxdk. */
+typedef struct HUB_DEV_T HUB_DEV_T;
+typedef struct { HUB_DEV_T* parent; unsigned port_num; } UDEV_T;
+typedef struct { UDEV_T* udev; } IFACE_T;
+struct HUB_DEV_T { IFACE_T* iface; unsigned bNbrPorts; };
+typedef struct xid_dev_t {
+	uint32_t uid;
+	IFACE_T* iface;
+	struct { unsigned bType; } xid_desc;
+	struct xid_dev_t* next;
+} xid_dev_t;
+enum { XID_TYPE_GAMECONTROLLER = 1 };
+#include "tmnx-xid-root.h"
+
+static void testVerifiedRoot(void)
+{
+	const unsigned bus[4] = {3, 4, 1, 2};
+	UDEV_T device[4] = {0};
+	IFACE_T iface[4];
+	xid_dev_t xid[4];
+	for (unsigned i = 0; i < 4; i++) {
+		device[i].port_num = bus[i];
+		iface[i].udev = &device[i];
+		/* Enumeration intentionally reversed, unlike the root labels. */
+		xid[i] = (xid_dev_t){ 101u + i, &iface[i], {XID_TYPE_GAMECONTROLLER}, i ? &xid[i - 1] : NULL };
+	}
+	for (unsigned i = 0; i < 4; i++) assert(tmnxXidVerifiedRoot(&xid[3], 101 + i, false) == i + 1);
+	assert(!tmnxXidVerifiedRoot(NULL, 102, false) && !tmnxXidVerifiedRoot(&xid[3], 990, false));
+	xid[2].uid = 102;
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, false)); /* both UIDs appear live */
+	xid[2].uid = 103;
+	device[2].port_num = bus[1];
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, false)); /* distinct UIDs, same claimed port */
+	device[2].port_num = bus[2];
+	xid[1].xid_desc.bType = 3;
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, false)); /* XID remote is not a gamepad */
+	xid[1].xid_desc.bType = XID_TYPE_GAMECONTROLLER;
+	xid[1].iface = NULL;
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, false));
+	xid[1].iface = &iface[1];
+	iface[1].udev = NULL;
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, false));
+	iface[1].udev = &device[1];
+
+	UDEV_T rootHub = { NULL, 1 };
+	IFACE_T hubIf = { &rootHub };
+	HUB_DEV_T internal = { &hubIf, 4 };
+	for (unsigned i = 0; i < 4; i++) {
+		device[i].parent = &internal;
+		assert(tmnxXidVerifiedRoot(&xid[3], 101 + i, true) == i + 1);
+		assert(!tmnxXidVerifiedRoot(&xid[3], 101 + i, false));
+	}
+	internal.bNbrPorts = 7;
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, true));
+	internal.bNbrPorts = 4;
+	internal.iface = NULL;
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, true));
+	internal.iface = &hubIf;
+	hubIf.udev = NULL;
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, true));
+	hubIf.udev = &rootHub;
+	device[1].parent = NULL;
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, true)); /* flagged board but missing stock parent */
+	UDEV_T downstream = { &internal, 4 };
+	IFACE_T downstreamIf = { &downstream };
+	HUB_DEV_T external = { &downstreamIf, 4 };
+	device[1].parent = &external;
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, true)); /* includes an extra external hop */
+
+	/* The second enumeration index could be 2 on this attachment, but the
+	 * physical route is unknown. It cannot inherit detached hardware seat 2. */
+	TmnxPadBank bank = {0};
+	for (unsigned i = 0; i < 4; i++) tmnxPadAttach(&bank, i, (int32_t)i, i + 1);
+	tmnxPadDetach(&bank, 1);
+	const unsigned misleadingIndex = 2;
+	const unsigned unknown = tmnxXidVerifiedRoot(&xid[3], 102, true);
+	assert(misleadingIndex == bank.seat[1].port && !unknown);
+	assert(tmnxPadSeatFor(&bank, 102, unknown) == -1);
+	device[1].parent = &internal;
+	device[1].port_num = 5;
+	assert(!tmnxXidVerifiedRoot(&xid[3], 102, true));
+	device[1].port_num = bus[1];
+	assert(tmnxPadSeatFor(&bank, 102, tmnxXidVerifiedRoot(&xid[3], 102, true)) == 1);
+	puts("XID root identity: direct and stock internal hub accepted; unknown enumeration, missing/duplicate UID and external paths rejected");
+}
+
 int main(void)
 {
+	testVerifiedRoot();
 	TmnxPadBank bank = {0};
 	const int32_t id[4] = {401, 215, 781, 399};
 	const unsigned port[4] = {1, 2, 3, 4};

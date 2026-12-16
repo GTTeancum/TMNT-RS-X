@@ -14,6 +14,11 @@
 #include <windows.h>
 #include <hal/video.h>
 #include <xboxkrnl/xboxkrnl.h>
+#ifdef TMNX_LOCAL_COOP
+#include <usb/libusbohci_xbox/xid_driver.h>
+#include <usb/libusbohci/inc/hub.h>
+#include "tmnx-xid-root.h"
+#endif
 #include "../render/presenter.h"
 #ifdef TMNX_ADAPTIVE_SCANOUT
 #include "../render/adaptive.h"
@@ -52,10 +57,10 @@ static PrintConsole console,*current=&console;
 #ifdef TMNX_LOCAL_COOP
 static SDL_GameController *pads[TMNX_LOCAL_SEATS];
 static TmnxPadBank padBank;
-#else
-static SDL_GameController *ctl;
-#endif
 static aptHookCookie *hook;static u32 buttons,pressed;
+#else
+static SDL_GameController *ctl;static aptHookCookie *hook;static u32 buttons,pressed;
+#endif
 static circlePosition pad;static unsigned long frame;static char where[96]="boot";
 #if defined(TMNX_XBOX) && defined(TMNX_COM_DIAGNOSTICS)
 static void ioout(uint16_t p,uint8_t v){__asm__ volatile("outb %0,%1"::"a"(v),"Nd"(p));}
@@ -136,10 +141,13 @@ static void checkpad(void)
   const SDL_JoystickID id=SDL_JoystickGetDeviceInstanceID(i);
   unsigned port=0;
 #ifdef TMNX_XBOX
-  /* The pinned nxdk XID backend returns original Xbox port numbers 1–4,
-     not the transient enumeration position. */
-  const int physical=SDL_JoystickGetDevicePlayerIndex(i);
-  if(physical>0&&physical<=TMNX_LOCAL_SEATS)port=(unsigned)physical;
+  if(id<0)continue;
+  /* Pinned SDL calls XID Detect under this joystick lock. App services
+     never enumerate/reset USB. Copy only a verified root label during the
+     locked scan; SDL's GetDevicePlayerIndex can silently return an index. */
+  port=tmnxXidVerifiedRoot(usbh_xid_get_device_list(),(uint32_t)id,
+       !!(XboxHardwareInfo.Flags & XBOX_HW_FLAG_INTERNAL_USB_HUB));
+  if(!port)continue;
 #endif
   const int seat=tmnxPadSeatFor(&padBank,id,port);
   if(seat<0)continue;
@@ -167,6 +175,7 @@ struct km{SDL_GameControllerButton key;u32 code;};static const struct km keys[]=
 {SDL_CONTROLLER_BUTTON_A,KEY_A},{SDL_CONTROLLER_BUTTON_B,KEY_B},{SDL_CONTROLLER_BUTTON_X,KEY_X},{SDL_CONTROLLER_BUTTON_Y,KEY_Y},
 {SDL_CONTROLLER_BUTTON_START,KEY_START},{SDL_CONTROLLER_BUTTON_BACK,KEY_SELECT},{SDL_CONTROLLER_BUTTON_DPAD_UP,KEY_DUP},{SDL_CONTROLLER_BUTTON_DPAD_DOWN,KEY_DDOWN},{SDL_CONTROLLER_BUTTON_DPAD_LEFT,KEY_DLEFT},{SDL_CONTROLLER_BUTTON_DPAD_RIGHT,KEY_DRIGHT},
 {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,KEY_ZR},{SDL_CONTROLLER_BUTTON_LEFTSHOULDER,KEY_ZL}};
+#ifdef TMNX_LOCAL_COOP
 static void readPad(SDL_GameController* ctl,u32* held,int* x,int* y){u32 n=0;int dx=0,dy=0;
  if(ctl){for(size_t k=0;k<sizeof keys/sizeof *keys;k++)if(SDL_GameControllerGetButton(ctl,keys[k].key))n|=keys[k].code;
  dx=SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTX);dy=-((int)SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTY));
@@ -185,7 +194,6 @@ static u32 keyboardPad(void){u32 n=0;
 }
 #endif
 void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();
-#ifdef TMNX_LOCAL_COOP
  for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++){
   if(!pads[i])continue;
   u32 n;int x,y;readPad(pads[i],&n,&x,&y);tmnxPadUpdate(&padBank,i,n,x,y);
@@ -197,15 +205,22 @@ void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();
 #else
  const u32 n=p.held|keyboardPad();pressed=n&~buttons;buttons=n;
 #endif
-#else
- u32 n;int x,y;readPad(ctl,&n,&x,&y);
- pad=(circlePosition){(s16)x,(s16)y};
-#ifndef TMNX_XBOX
- n|=keyboardPad();
-#endif
- pressed=n&~buttons;buttons=n;
-#endif
 }
+#else
+void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();u32 n=0;int dx=0,dy=0;
+ if(ctl){for(size_t k=0;k<sizeof keys/sizeof *keys;k++)if(SDL_GameControllerGetButton(ctl,keys[k].key))n|=keys[k].code;
+ dx=SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTX);dy=-((int)SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTY));
+ if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERLEFT)>10000)n|=KEY_L;
+ if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>10000)n|=KEY_R;}
+#ifndef TMNX_XBOX
+ const Uint8*k=SDL_GetKeyboardState(NULL); if(k[SDL_SCANCODE_Z])n|=KEY_A;if(k[SDL_SCANCODE_X])n|=KEY_B;if(k[SDL_SCANCODE_A])n|=KEY_X;if(k[SDL_SCANCODE_S])n|=KEY_Y;
+ if(k[SDL_SCANCODE_RETURN])n|=KEY_START;if(k[SDL_SCANCODE_BACKSPACE])n|=KEY_SELECT;
+ if(k[SDL_SCANCODE_LEFT])n|=KEY_DLEFT;if(k[SDL_SCANCODE_RIGHT])n|=KEY_DRIGHT;if(k[SDL_SCANCODE_UP])n|=KEY_DUP;if(k[SDL_SCANCODE_DOWN])n|=KEY_DDOWN;
+#endif
+ pad.dx=(s16)(dx*156/32768);pad.dy=(s16)(dy*156/32768);
+ if(pad.dx>46)n|=BIT(28);if(pad.dx< -46)n|=BIT(29);if(pad.dy>46)n|=BIT(30);if(pad.dy< -46)n|=BIT(31);
+ pressed=n&~buttons;buttons=n;}
+#endif
 u32 hidKeysHeld(void){return buttons;}u32 hidKeysDown(void){return pressed;}void hidCircleRead(circlePosition*d){if(d)*d=pad;}
 void aptHook(aptHookCookie*h,void(*f)(APT_HookType,void*),void*p){if(h){h->fn=f;h->user=p;hook=h;}}
 bool aptMainLoop(void){events();return alive&&init;}
@@ -354,12 +369,12 @@ void gfxExit(void){
 #ifdef TMNX_ADAPTIVE_SCANOUT
  tmnxAdaptiveInvalidate(&trackedOutput);
 #endif
- init=false;tmnxThreadsStop();tmnxRenderSetPresenter(NULL,NULL);
 #ifdef TMNX_LOCAL_COOP
+ init=false;tmnxThreadsStop();tmnxRenderSetPresenter(NULL,NULL);
  for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++)closePad(i);
  memset(&padBank,0,sizeof(padBank));
 #else
- if(ctl)SDL_GameControllerClose(ctl);
+ init=false;tmnxThreadsStop();tmnxRenderSetPresenter(NULL,NULL);if(ctl)SDL_GameControllerClose(ctl);
 #endif
 #if !defined(TMNX_XBOX) || !TMNX_CRTC_SCANOUT
  if(screen)SDL_DestroyTexture(screen);if(pr)SDL_DestroyRenderer(pr);if(wnd)SDL_DestroyWindow(wnd);
