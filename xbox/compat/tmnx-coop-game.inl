@@ -4,6 +4,17 @@
 
 #define COOP_RESERVE_BYTES (8u * 1024u * 1024u)
 #include <tmnx-coop-scene.inl>
+#include <stddef.h>
+
+/* Scene object allocation must honor the original Character/Player layout. */
+_Static_assert(offsetof(Player, c) == 0, "Player must begin with its Character");
+_Static_assert(_Alignof(Player) % _Alignof(Character) == 0 &&
+               sizeof(Player) % _Alignof(Player) == 0, "Player array alignment");
+#ifdef __3DS__
+_Static_assert(32 % _Alignof(Player) == 0, "sceneObjectsAlloc must align Player");
+#else
+_Static_assert(_Alignof(max_align_t) % _Alignof(Player) == 0, "calloc must align Player");
+#endif
 
 static struct {
 	TmnxLocalParty party;
@@ -60,8 +71,10 @@ static void coopDispose(void)
 static bool coopSetup(const TmnxLocalParty* party, const Characters* chars, int p1, Hud* hud, const HudEnv* env)
 {
 	if (!party || party->count <= 1) return true;
-	if (party->count > SCENE_MAX_PLAYERS || party->count > TMNX_LOCAL_SEATS || !hud || party->member[0].seat != 0 ||
-	    !coopReserve((party->count - 1) * sizeof(Player))) return false;
+	if (party->count > SCENE_MAX_PLAYERS || party->count > TMNX_LOCAL_SEATS || !hud || party->member[0].seat != 0)
+		return false;
+	const size_t extraCount = party->count - 1;
+	if (extraCount > SIZE_MAX / sizeof(Player) || !coopReserve(extraCount * sizeof(Player))) return false;
 	TmnxLocalParty checked = {0};
 	for (unsigned id = 0; id < party->count; id++) {
 		const TmnxLocalMember* m = &party->member[id];
@@ -75,7 +88,8 @@ static bool coopSetup(const TmnxLocalParty* party, const Characters* chars, int 
 		if (which < 0 || (!id && which != p1)) return false;
 		gCoop.character[id] = which;
 	}
-	gCoop.extra = calloc(checked.count - 1, sizeof(*gCoop.extra));
+	/* The original scene allocator zeros every actor and pairs with free. */
+	gCoop.extra = sceneObjectsAlloc(extraCount, sizeof(*gCoop.extra));
 	if (!gCoop.extra) return false;
 	gCoop.hud[0] = hud;
 	for (unsigned id = 1; id < checked.count; id++)
