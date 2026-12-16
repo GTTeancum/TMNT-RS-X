@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <hal/debug.h>
+#include <hal/video.h>
 #include <windows.h>
 #include "install-check.h"
 #include "tmnx_paths.h"
@@ -13,6 +14,11 @@ int main(void)
     if (status == TMNX_INSTALL_OK)
         return tmnxGameMain();
 
+    /* The game has not initialized its display on this path. */
+    if (!XVideoSetMode(640, 480, 32, 0)) {
+        for (;;) Sleep(1000);
+    }
+    debugClearScreen();
     debugPrint("TMNT-RS-X: Installation error\n\n");
     debugPrint("%s:\n%s%s\n\n",
                status == TMNX_INSTALL_INVALID ? "Invalid game data" : "Missing or unreadable game data",
