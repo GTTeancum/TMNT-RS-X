@@ -104,6 +104,10 @@ int main(int argc,char **argv){
     FILE*f=fopen(argv[1],"rb");if(!f)return 3;
     PrHeader h;if(!rd(f,&h,sizeof h)||h.magic!=PR_MAGIC||h.version!=PR_VERSION||h.frames!=PR_FRAMES||
        (h.role!=2&&h.role!=3))return 4;
+    PrPair pair;
+    if(!rd(f,&pair,sizeof pair))return 4;
+    bool bound=false;for(unsigned i=0;i<sizeof pair.tag;i++)bound|=pair.tag[i]!=0;
+    if(!bound)return 4;
     unsigned last=0;bool exact=true;
     for(unsigned n=0;n<h.frames;n++)if(!frame(f,h.role,n,last,&last,&exact))return 5;
     if(fgetc(f)!=EOF||ferror(f)||fclose(f))return 6;

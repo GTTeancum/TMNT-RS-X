@@ -159,7 +159,7 @@ static int emitMain(int n,char **v){
        (j&&mFrames[j].frame!=mFrames[j-1].frame+1))return 3;
     for(unsigned j=0;j<4;j++){framePlan(mFrames+j,plans+j);if(plans[j].fail||plans[j].nonbinary)return 4;}
     FILE*out=fopen(v[3],"wbx");if(!out)return 5;
-    PrHeader h={PR_MAGIC,PR_VERSION,4,role};bool ok=putPr(out,&h,sizeof h);
+    PrHeader h={PR_MAGIC,PR_LOCAL_VERSION,4,role};bool ok=putPr(out,&h,sizeof h);
     for(unsigned j=0;j<4&&ok;j++)ok=emitFrame(out,mFrames+j,j?mFrames+j-1:NULL,plans+j,j,role);
     if(fclose(out)||!ok)return 6;
     return 0;

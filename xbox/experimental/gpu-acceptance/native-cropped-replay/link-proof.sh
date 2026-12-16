@@ -16,11 +16,12 @@ pin(){ [[ "$(sha256sum "$1"|cut -d' ' -f1)" == "$2" ]]; }
 pin "$off" 3d1114cc6517522aa602b275c919b9597dbd99f53475db786aedfd6e2f606568
 pin "$shader" 7e933a194add083ca15111c33b4b46032c7b6f52ccb31d244678cc42f5cea249
 pin "$stage/donor/driver.c" 4d3913fe61bcd0a90ba85ba91904c9c21e562c47f61cb9c9033cd8b03abe25e7
-pin "$stage/ticket/driver.c" ace33a4d27841f16e3acd9f5088ded2ab459550a57a69134d3b36eb9df73a189
+pin "$stage/ticket/driver.c" 99ee552ffb533311b9b892ed0caa8138b73782fef421196422bce393cbec03dc
 [[ "$(git -C "$sdk" rev-parse HEAD)" == 848bc0e9b4cfbc07905b95acd63d7a08f82f89dc ]]
 export NXDK_DIR="$sdk" PATH="$llvm:$sdk/bin:$PATH"
 "$llvm/clang" --version | grep -q "clang version 19.1.7"
 (cd "$data"; sha256sum -c "$expected/PRIVATE-INPUT.sha256")
+python3 "$here/canonical-pair.py" "$data/PROOF2.PRG" "$data/PROOF3.PRG"
 for f in PROOF2.PRG PROOF3.PRG; do
    [[ -f "$data/$f" && ! -L "$data/$f" ]]
    "$expected/host-capsule-oracle" "$data/$f"
@@ -29,7 +30,7 @@ l="$sdk/lib"
 mkdir -m700 -- "$out"; mkdir -m700 "$out/disc"
 cp -- "$shader" "$out/pixel.inl"
 flags=(-std=gnu11 -O2 -fno-fast-math -fno-strict-aliasing -ffunction-sections -fdata-sections
-       -DTMNX_GPU_ONE_PENDING -DTMNX_PRIVATE_COMBAT_PROOF -DZ_SOLO -I"$l/zlib/zlib"
+       -DTMNX_GPU_ONE_PENDING -DTMNX_PRIVATE_COMBAT_PROOF -DTMNX_SINGLE_ARGB -DZ_SOLO -I"$l/zlib/zlib"
        -I"$out" -I"$stage/ticket" -I"$stage/donor" -I"$here")
 nxdk-cc "${flags[@]}" -I"$l/pbkit" -c "$off" -o "$out/pbkit.obj"
 nxdk-cc "${flags[@]}" -c "$stage/ticket/driver.c" -o "$out/driver.obj"

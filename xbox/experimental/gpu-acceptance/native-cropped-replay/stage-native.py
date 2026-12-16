@@ -27,4 +27,5 @@ subprocess.run(["python",retire/"stage-retire.py",driver,out/"ticket"],check=Tru
 patch=out/"ticket"/"driver.c";s=patch.read_text()
 needle='7u*1024u*1024u)'
 assert s.count(needle)==2
-patch.write_text(s.replace(needle,'8u*1024u*1024u)'))
+require_argb='#if defined(TMNX_PRIVATE_COMBAT_PROOF) && !defined(TMNX_SINGLE_ARGB)\n#error Private proof needs the published ARGB window clip\n#endif\n'
+patch.write_text(require_argb+s.replace(needle,'8u*1024u*1024u)'))

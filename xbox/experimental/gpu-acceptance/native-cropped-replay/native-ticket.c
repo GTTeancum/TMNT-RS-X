@@ -16,6 +16,7 @@
 #include "whole-api.h"
 #include "retire-native.h"
 #include "replay-wire.h"
+#include "cpu-handoff.h"
 
 typedef struct {PrTexture p;long pos;bool pinned;uint8_t*dst;} Texture;
 static Texture fTex[PR_TEX], resident[PR_TEX];
@@ -25,16 +26,64 @@ static uint32_t palette[PR_PAL][256],expected[PR_PIXELS],expectedDepth[PR_PIXELS
 static _Alignas(64) uint8_t stage[PR_TEXTURE_MAX];
 static uint32_t *rawC,*rawZ, cpuFront;
 static unsigned held,ownerFlips,minFree=UINT32_MAX,faultRole,faultFrame;
+static PrPair admittedPair;
+static bool admissionBound;
+static ProofCpuHandoff cpuHandoff;
 uint64_t svcGetSystemTick(void){LARGE_INTEGER v;QueryPerformanceCounter(&v);return (uint64_t)v.QuadPart;}
 static uint32_t owner(void){return VIDEOREG(0x00600800u)&0x03ffffffu;}
 bool tmnxWholeVideoAvailable(void){return cpuFront!=0;}
 bool tmnxWholeCpuScanout(void){
-    const uint32_t old=owner();
-    if(!cpuFront)return false;
-    if(old==cpuFront)return true;
-    if(!nvlOwnerPage(old)||!nvlOffscreenVBlank()||owner()!=old)return false;
+    /* Called by nvl_drv_close. Deliberately verify only: no already-owner
+       fast path and no register write can authorize this teardown. */
+    return proofCpuRelease(&cpuHandoff,owner());
+}
+static bool handoffGeometry(const volatile uint32_t **fb){
+    const VIDEO_MODE mode=XVideoGetMode();
+    const void *p=XVideoGetFB();
+    if(!p||mode.width!=640||mode.height!=480||mode.bpp!=32||
+       (MmGetPhysicalAddress((void *)p)&0x03ffffffu)!=cpuFront)return false;
+    *fb=(const volatile uint32_t *)p;
+    return true;
+}
+static unsigned cpuScanoutCrc(const volatile uint32_t *fb){
+    uint8_t line[640*3];unsigned c=0;
+    for(unsigned y=0;y<480;y++){
+        for(unsigned x=0;x<640;x++){
+            const uint32_t v=fb[y*640+x];
+            line[x*3]=(uint8_t)(v>>16);line[x*3+1]=(uint8_t)(v>>8);line[x*3+2]=(uint8_t)v;
+        }
+        c=(unsigned)crc32(c,line,sizeof line);
+    }
+    return c;
+}
+static bool observeCpuHandoff(uint32_t old){
+    const volatile uint32_t *fb=NULL;
+    if(!handoffGeometry(&fb)||
+       !proofCpuBegin(&cpuHandoff,old,cpuFront,owner(),
+                      nvlAsyncMutationAllowed()&&!pb_busy()&&nvlOwnerPage(old)))return false;
+    if(!nvlOffscreenVBlank()||owner()!=old)return proofCpuFail(&cpuHandoff);
+    /* Sole HAL owner. Keep outgoing backed, even if this read returns the
+       desired address ahead of PGRAPH/display having latched it. */
     VIDEOREG(0x00600800u)=cpuFront;
-    return owner()==cpuFront;
+    if(!proofCpuSelect(&cpuHandoff,owner()))return false;
+    const uint64_t selected=svcGetSystemTick();
+    uint64_t edge[2]={0,0};
+    for(unsigned i=0;i<2;i++){
+        const bool later=nvlOffscreenVBlank();
+        edge[i]=svcGetSystemTick();
+        if(!proofCpuEdge(&cpuHandoff,owner(),later&&edge[i]>(i?edge[i-1]:selected)))return false;
+    }
+    if(!handoffGeometry(&fb))return proofCpuFail(&cpuHandoff);
+    const unsigned expected=cpuScanoutCrc(fb);
+    if(owner()!=cpuFront||pb_busy())return proofCpuFail(&cpuHandoff);
+    DbgPrint("TMNXWHOLE|v1|cpu_ready|ticket=9|previous=%08x|owner=%08x|edges=2|edge1=%08x%08x|edge2=%08x%08x|w=640|h=480|pitch=2560|source=xrgb8888|crc=rgb24|optical=%08x\n",
+             old,cpuFront,(unsigned)(edge[0]>>32),(unsigned)edge[0],(unsigned)(edge[1]>>32),(unsigned)edge[1],expected);
+    Sleep(1400); /* independent external observer; old GPU page is still pinned */
+    if(!handoffGeometry(&fb)||cpuScanoutCrc(fb)!=expected||pb_busy()||
+       !proofCpuEnd(&cpuHandoff,owner(),true))return proofCpuFail(&cpuHandoff);
+    DbgPrint("TMNXWHOLE|v1|cpu_end|ticket=9|previous=%08x|owner=%08x|edges=2|edge1=%08x%08x|edge2=%08x%08x|w=640|h=480|pitch=2560|source=xrgb8888|crc=rgb24|optical=%08x\n",
+             old,cpuFront,(unsigned)(edge[0]>>32),(unsigned)edge[0],(unsigned)(edge[1]>>32),(unsigned)edge[1],expected);
+    return true;
 }
 bool tmnxWholeFlip(uint32_t p){
     const uint32_t old=owner();
@@ -171,8 +220,12 @@ static PrCompare compare(unsigned tolerance){
     return d;
 }
 static int route(FILE*f,unsigned role,unsigned first){
-    PrHeader hh;
-    if(!get(f,&hh,sizeof hh)||hh.magic!=PR_MAGIC||hh.version!=PR_VERSION||hh.frames!=PR_FRAMES||hh.role!=role)return 2;
+    PrHeader hh;PrPair pair;
+    if(!get(f,&hh,sizeof hh)||hh.magic!=PR_MAGIC||hh.version!=PR_VERSION||hh.frames!=PR_FRAMES||
+       hh.role!=role||!get(f,&pair,sizeof pair))return 2;
+    bool nonzero=false;for(unsigned i=0;i<sizeof pair.tag;i++)nonzero|=pair.tag[i]!=0;
+    if(!nonzero||(admissionBound&&memcmp(&admittedPair,&pair,sizeof pair)))return 2;
+    if(!admissionBound){admittedPair=pair;admissionBound=true;}
     for(unsigned i=0;i<PR_FRAMES;i++){
         PrFrame h;faultRole=role;faultFrame=first+i;
         if(!get(f,&h,sizeof h)||h.frame!=first+i||!h.textures||h.textures>PR_TEX||
@@ -208,6 +261,12 @@ static int route(FILE*f,unsigned role,unsigned first){
              role,h.frame,(unsigned)ticket,before,owner(),h.draws,h.palettes,h.textures,m.selected,m.allocated,m.evicted,m.payload,m.charged,room(),minFree,
              (unsigned)m.intake,(unsigned)m.upload,(unsigned)m.submit,(unsigned)m.pack,(unsigned)m.retire,(unsigned)m.flip,m.polls);
         const uint32_t shown=owner();
+        /* The register readback proves requested ownership, not when the
+           old scanout finishes. Wait one further genuine edge before the
+           separate untimed observer aperture; observer still needs real,
+           stable consecutive post-edge swaps. This is not charged as a GPU
+           performance shortcut or a proof in place of the external display. */
+        if(!nvlOffscreenVBlank()||owner()!=shown||!nvlAsyncMutationAllowed())return 20;
         DbgPrint("TMNXWHOLE|v1|ready|role=%u|frame=%u|ticket=%u|owner=%08x|optical=%08x\n",role,h.frame,(unsigned)ticket,shown,z.rgbcrc);
         Sleep(1400); /* untimed read-only independent optical window */
         if(owner()!=shown)return 11;
@@ -234,8 +293,12 @@ static int run(void){
     /* At this point every proof bracket ended and the only pending ticket
        retired before its own successful flip. CPU handback is the sole HAL
        edge; any unexpected observer/owner conservatively retains resources. */
-    if(!tmnxWholeCpuScanout()||owner()!=cpuFront||!nvlAsyncObserveCpu(gpuFront)||
-       !nvlAsyncMutationAllowed()||pb_busy())return 17;
+    if(!observeCpuHandoff(gpuFront)||!tmnxWholeCpuScanout()||owner()!=cpuFront||!nvlAsyncObserveCpu(gpuFront)||
+       !nvlAsyncMutationAllowed()||pb_busy()){
+        DbgPrint("TMNXWHOLE|v1|cpu_fault|previous=%08x|owner=%08x|edges=%u|phase=%u|mirror_held=%u\n",
+                 gpuFront,owner(),cpuHandoff.laterEdges,cpuHandoff.phase,held);
+        return 17;
+    }
     for(unsigned j=0;j<PR_TEX;j++)if(resident[j].dst){
         nvl_drv_free(resident[j].dst);held-=pages(resident[j].p.bytes);
         resident[j]=(Texture){0};

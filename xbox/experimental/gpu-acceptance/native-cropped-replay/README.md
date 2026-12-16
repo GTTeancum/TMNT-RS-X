@@ -1,55 +1,55 @@
-# One-ticket private original combat renderer proof
+# Corrected proof-only combat renderer candidate
 
-Standalone diagnostic only. It is not the ordinary game, a performance
-benchmark, a hardware result, or a source of shipment assets. It replays
-closed original top-frame command streams without running gameplay, music,
-actors, or menus. The scope includes four busy original combat draws and
-four separate moving-camera draws. Hard-frame policy allows one final
-8-bit RGB step only; final alpha and canonical D24 remain exact. Moving
-viewport output is required byte-exact. No logical change is shipped.
+Not an ordinary game build or a release. This isolated correction does not
+change the game, renderer default, draw order, logical depth/alpha, hard
+encounter's one-step RGB policy or the exact scrolling policy. It does not
+alter the old failed proof or infer a pass from logical pixels alone.
 
-## Host capsule
+## Evidence and guards
 
-Build a detached host donor against the separately verified prior
-adaptive tools, then stage this directory's `stage.py` with its
-`--geometry-wip` option. Use verified private tape paths and the original
-independent closed observer receipt before exporting; none enter source
-archives. The independently compiled `verify-capsule.c` does bounded
-format and CRC validation, reconstructs native swizzled texture indices,
-palettes and depth ordering, and tests the intended visual allowance.
-The code output is a mathematical shadow, never native proof.
+1. The old proof omitted the published `TMNX_SINGLE_ARGB` compile flag.
+   Without it the code emitted no independent window-clip update, leaving
+   the 400×240 PBKit clip when scaling into the 640×480 display page. The
+   observed x=0–399, y=48–239 mask matches that missing update. The same
+   flag selects the intended ARGB fetch; the visible old upper area
+   already matched its RGB within tolerance in xemu, so channel swapping
+   is not claimed as the observed failure. The actual target compiler
+   now hard-refuses the missing flag for this proof. Preprocess controls
+   check eight distinct clip slots and the 640×480 / 400×240 setup/restore.
+2. Legacy role files independently reused numeric texture IDs, while the
+   guest kept immutable textures resident after retirement. An actual
+   conflicting ID on first scroll could not describe the same bytes, so
+   the proof stopped before it could draw or flip. Capsule version 2
+   assigns one immutable ID per full payload + dimensions + format across
+   the entire pair. Hashes shortlist, exact byte equality decides.
+   A shared pair tag and physical ISO pin keep incompatible role files
+   out; the verifier also rejects a cross-frame/role content alias even
+   when the per-texture CRC is valid. Actual identical resident sources
+   may survive a role transition without any flush or extra upload.
+3. The register can read the new CRTC address before an external swap
+   visibly latches it. One old observation matched the prior ticket.
+   One further confirmed vblank with unchanged sole owner now precedes
+   the independent observer aperture. This is an untimed proof guard,
+   not measured speed or proof of external latch. A later independent
+   observer must still check two stable genuine displayed swaps.
 
-The host exporter certifies original clamp/nearest windows, native state
-and clip order, preserves texture artwork and lossless palette entries,
-and refuses oversize memory/queue states. The native loader reads the
-selected small textures from explicitly supplied proof capsules. It
-checks size/shape/source CRC, charges aggregate rounded bytes, reserves
-the complete missing set before any writes, and protects the 8 MiB
-physical floor plus the 6 MiB mirror cap. It never reads CPU pointers
-stored in a tape. Authenticated data inputs are pinned outside the title.
+## Reproduce offline
 
-## Native link and driver lease
+```sh
+python test-canonical.py
+python canonical-pair.py <sealed-legacy-combat> <sealed-legacy-scroll> --out <new-private-dir>
+python canonical-pair.py <private-v2-combat> <private-v2-scroll>
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined verify-capsule.c -lz -lm -o host-capsule-oracle
+./host-capsule-oracle <private-v2-combat>
+./host-capsule-oracle <private-v2-scroll>
+python stage-native.py <pinned-wip-git> <new-private-native-stage>
+python check-scanout.py <private-native-stage> <reviewed-shader>
+```
 
-Use `stage-native.py` to verify the renderer payload's published git
-object and stage the previously audited async splice. `link-proof.sh`
-takes the pinned SDK, toolchain, reviewed corrected offscreen PBKit and
-vertex shader, staged ticket source, sealed capsules, a fresh private
-output and a private input receipt directory. It never launches a guest.
-Do not include resulting data, maps, binaries or pins showing private
-file locations in a source-only snapshot.
-
-One renderer producer, at most one immutable queued palette/vertex/texture
-set, and one completion sampled from DMA/PGRAPH. No per-draw producer
-wait. No GPU edits during the outstanding ticket; unresolved state is
-quarantined. The proof can read logical planes only after that completion,
-and a failing alpha/D24/RGB envelope will not flip. Native scale writes
-to a different page, and the single HAL CRTC owner must confirm a genuine
-vblank edge. Successful closure restores the original CPU front before
-freeing idle resources. No independent display signal means no optical
-pass. The diagnostic compares real rendered cells and supports an exact
-external 640×480 RGB optical checksum, not source screenshot injection.
-
-The phase counters distinguish input/intake, bytes uploaded, command
-submission, genuine fence and flip from untimed image proof/hold. This is
-a standalone original draw replay, not a matched full game timing
-against packed baseline; do not rank it against the 10 ms goal.
+The separate link recipe pins exact offscreen PBKit, vertex shader, SDK,
+the proof-only async driver and verification inputs. Only intended ticket
+and scanout driver COFF change; other normalized object bytes match old.
+Use read-only actual XDVDFS verification after linking. Never bundle the
+source media/tapes, converted capsules, SDK/third-party build outputs,
+objects or executables with this source. Neither exact host software
+nor a verified disc produces a native, independently displayed result.
