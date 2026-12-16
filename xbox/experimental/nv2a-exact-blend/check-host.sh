@@ -9,3 +9,5 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined "$here/ramp-te
 "$tmp/ramp"
 ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined "$here/profile-test.c" -o "$tmp/profile"
 "$tmp/profile"
+${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined "$here/retire-test.c" -o "$tmp/lease"
+"$tmp/lease"

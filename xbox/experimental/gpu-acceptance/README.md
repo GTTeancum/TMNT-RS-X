@@ -52,3 +52,38 @@ optical receipts, binary or gameplay footage are included.
 
 No stock performance, calibration pass, or native acceptance is asserted by
 these tests.
+
+## Standalone blend diagnostic and material provenance
+
+    python3 -B blend_serial.py CLOSED_SERIAL --sha256 RECEIPT_SHA256
+    python3 -B -m unittest discover -s . -p 'test_*.py'
+
+`blend_serial.py` validates the bounded fourteen-case `TMNXBLEND|v1|`
+record sequence, exact channel ordering, every transmitted entry, rejected
+states, exit status and reported unchanged scanout owner. Pin the digest
+from the closed device acquisition, not from the file being judged. Confirm
+the exact disc, XBE, emulator, 64 MiB physical map and origin separately.
+No runtime map is exported and archived counters alone do not substitute
+for independently acquired raw planes. `blend_raw.py` computes the exact
+map from unfiltered raw ARGB (including alpha), seed, before/after D24S8,
+both halves and two lane patterns, and can compare it to the serial
+diagnostic. It does not read a guest or acquire those planes.
+
+`admission.py` records the first reported cause per preregistered frame.
+Keep sampled-but-unmeasured alpha, measured alpha/channel divergence,
+sampled RGB nonfit, and entries only present in a conservative sheet mask
+distinct. Without independently complete post-alpha-test sampling proof,
+never convert “unknown” to “not sampled.” A failed palette fit says nothing
+about the subsequent allocation, queue, or presentation. A submitted plan
+is not a display commit. Keep the eventual owner and separately bound
+external capture; older aggregate code 8 remains unclassified. Report
+missing or unobserved frames as such, not as passes.
+
+`ownership.py` models a sequential physical page ledger: allocated backing
+vs aliases, upload overlap, fence retirement before object reuse, independent
+scanout ownership, monotonic generations, bounded in-flight state, and
+physical-page reconciliation at each lifecycle phase. Use actual committed
+pages, not asset size. Failed reservations remain explicit. The ledger
+continues across return/re-entry so retained allocations do not disappear
+between scenes. No single snapshot or normalized result proves native
+allocator completeness, and this host model never asserts a native peak.

@@ -1,8 +1,9 @@
 # Exact NV2A blending research, host/source stage
 
 This is an optional first-party source experiment. No native profile or game
-data ships with it. It has not launched xemu, passed an optical game check,
-or measured hardware speed. The ordinary renderer remains unchanged.
+data ships with it. The guarded material path has not passed a native optical game check
+or measured hardware speed. See NATIVE-CALIBRATION.md for a separate
+offscreen synthetic diagnostic. The ordinary renderer remains unchanged.
 
 `./check-host.sh` verifies 33,554,432 scalar arithmetic cases against an
 independent divide-by-255 reference, plus synthetic identity, compensated
@@ -27,9 +28,9 @@ all other ordinary state pinned. Observe both 128-row halves, independent
 decorrelated lanes and exact depth sentinel outside timed production play.
 Raw alpha must be read before the CRTC path forces it opaque. Emulator
 results qualify that exact renderer configuration only, not the physical
-GPU. Native ramp submission and externally authenticated measurement
-provider are not supplied yet. Host synthetic results must never be
-compiled into the required native provider.
+GPU. The native ramp program remains a separate diagnostic, not a runtime
+measurement provider. Host synthetic results must never be compiled
+into the required native provider.
 
 `python3 stage.py PINNED_EXISTING_WHOLE_INL FRESH_OUTPUT_DIR` produces an
 isolated copy, pins the input code and fails if the expected changes do
