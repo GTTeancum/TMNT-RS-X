@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef TMNX_LOCAL_COOP
+#include "tmnx-pad-state.h"
+#endif
 #ifdef TMNX_XBOX
 #include <windows.h>
 #include <hal/video.h>
@@ -46,7 +49,13 @@ static bool alive=true,dsMode;
 static Uint64 freq,paceStart,bootCounter,bootMs;static unsigned paceTimes;
 static bool init;
 static PrintConsole console,*current=&console;
-static SDL_GameController *ctl;static aptHookCookie *hook;static u32 buttons,pressed;
+#ifdef TMNX_LOCAL_COOP
+static SDL_GameController *pads[TMNX_LOCAL_SEATS];
+static TmnxPadBank padBank;
+#else
+static SDL_GameController *ctl;
+#endif
+static aptHookCookie *hook;static u32 buttons,pressed;
 static circlePosition pad;static unsigned long frame;static char where[96]="boot";
 #if defined(TMNX_XBOX) && defined(TMNX_COM_DIAGNOSTICS)
 static void ioout(uint16_t p,uint8_t v){__asm__ volatile("outb %0,%1"::"a"(v),"Nd"(p));}
@@ -109,8 +118,48 @@ size_t envGetHeapSize(void){
 size_t envGetLinearHeapSize(void){return envGetHeapSize();}
 void* linearAlloc(size_t size){if(!size||size>SIZE_MAX-31)return NULL;return aligned_alloc(32,(size+31)&~(size_t)31);}
 void linearFree(void*p){free(p);}
+#ifdef TMNX_LOCAL_COOP
+static void closePad(unsigned seat)
+{
+ if(pads[seat])SDL_GameControllerClose(pads[seat]);
+ pads[seat]=NULL;
+ tmnxPadDetach(&padBank,seat);
+}
+static void checkpad(void)
+{
+ SDL_LockJoysticks();
+ for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++)
+  if(pads[i]&&!SDL_GameControllerGetAttached(pads[i]))closePad(i);
+ const int count=SDL_NumJoysticks();
+ for(int i=0;i<count;i++){
+  if(!SDL_IsGameController(i))continue;
+  const SDL_JoystickID id=SDL_JoystickGetDeviceInstanceID(i);
+  unsigned port=0;
+#ifdef TMNX_XBOX
+  /* The pinned nxdk XID backend returns original Xbox port numbers 1–4,
+     not the transient enumeration position. */
+  const int physical=SDL_JoystickGetDevicePlayerIndex(i);
+  if(physical>0&&physical<=TMNX_LOCAL_SEATS)port=(unsigned)physical;
+#endif
+  const int seat=tmnxPadSeatFor(&padBank,id,port);
+  if(seat<0)continue;
+  SDL_GameController *c=SDL_GameControllerOpen(i);
+  if(!c)continue;
+  if(SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c))!=id){SDL_GameControllerClose(c);continue;}
+  pads[seat]=c;
+  tmnxPadAttach(&padBank,(unsigned)seat,id,port);
+ }
+ SDL_UnlockJoysticks();
+}
+TmnxPadSample tmnxPadRead(unsigned seat)
+{
+ return seat<TMNX_LOCAL_SEATS?padBank.seat[seat].input:(TmnxPadSample){0};
+}
+void tmnxPadLobbyOpen(void){tmnxPadForgetDetachedHostSeats(&padBank);checkpad();}
+#else
 static void checkpad(void){if(ctl&&SDL_GameControllerGetAttached(ctl))return;if(ctl){SDL_GameControllerClose(ctl);ctl=NULL;}
  for(int i=0;i<SDL_NumJoysticks();i++)if(SDL_IsGameController(i)&&(ctl=SDL_GameControllerOpen(i)))break;}
+#endif
 static void events(void){if(!init)return;SDL_Event e;while(SDL_PollEvent(&e)){if(e.type==SDL_QUIT)alive=false;
  if(e.type==SDL_CONTROLLERDEVICEADDED||e.type==SDL_CONTROLLERDEVICEREMOVED)checkpad();
  if(e.type==SDL_APP_DIDENTERFOREGROUND&&hook&&hook->fn)hook->fn(APTHOOK_ONWAKEUP,hook->user);}}
@@ -118,19 +167,45 @@ struct km{SDL_GameControllerButton key;u32 code;};static const struct km keys[]=
 {SDL_CONTROLLER_BUTTON_A,KEY_A},{SDL_CONTROLLER_BUTTON_B,KEY_B},{SDL_CONTROLLER_BUTTON_X,KEY_X},{SDL_CONTROLLER_BUTTON_Y,KEY_Y},
 {SDL_CONTROLLER_BUTTON_START,KEY_START},{SDL_CONTROLLER_BUTTON_BACK,KEY_SELECT},{SDL_CONTROLLER_BUTTON_DPAD_UP,KEY_DUP},{SDL_CONTROLLER_BUTTON_DPAD_DOWN,KEY_DDOWN},{SDL_CONTROLLER_BUTTON_DPAD_LEFT,KEY_DLEFT},{SDL_CONTROLLER_BUTTON_DPAD_RIGHT,KEY_DRIGHT},
 {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,KEY_ZR},{SDL_CONTROLLER_BUTTON_LEFTSHOULDER,KEY_ZL}};
-void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();u32 n=0;int dx=0,dy=0;
+static void readPad(SDL_GameController* ctl,u32* held,int* x,int* y){u32 n=0;int dx=0,dy=0;
  if(ctl){for(size_t k=0;k<sizeof keys/sizeof *keys;k++)if(SDL_GameControllerGetButton(ctl,keys[k].key))n|=keys[k].code;
  dx=SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTX);dy=-((int)SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTY));
  if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERLEFT)>10000)n|=KEY_L;
  if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>10000)n|=KEY_R;}
+ *x=dx*156/32768;*y=dy*156/32768;
+ if(*x>46)n|=BIT(28);if(*x< -46)n|=BIT(29);if(*y>46)n|=BIT(30);if(*y< -46)n|=BIT(31);
+ *held=n;
+}
 #ifndef TMNX_XBOX
+static u32 keyboardPad(void){u32 n=0;
  const Uint8*k=SDL_GetKeyboardState(NULL); if(k[SDL_SCANCODE_Z])n|=KEY_A;if(k[SDL_SCANCODE_X])n|=KEY_B;if(k[SDL_SCANCODE_A])n|=KEY_X;if(k[SDL_SCANCODE_S])n|=KEY_Y;
  if(k[SDL_SCANCODE_RETURN])n|=KEY_START;if(k[SDL_SCANCODE_BACKSPACE])n|=KEY_SELECT;
  if(k[SDL_SCANCODE_LEFT])n|=KEY_DLEFT;if(k[SDL_SCANCODE_RIGHT])n|=KEY_DRIGHT;if(k[SDL_SCANCODE_UP])n|=KEY_DUP;if(k[SDL_SCANCODE_DOWN])n|=KEY_DDOWN;
+ return n;
+}
 #endif
- pad.dx=(s16)(dx*156/32768);pad.dy=(s16)(dy*156/32768);
- if(pad.dx>46)n|=BIT(28);if(pad.dx< -46)n|=BIT(29);if(pad.dy>46)n|=BIT(30);if(pad.dy< -46)n|=BIT(31);
- pressed=n&~buttons;buttons=n;}
+void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();
+#ifdef TMNX_LOCAL_COOP
+ for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++){
+  if(!pads[i])continue;
+  u32 n;int x,y;readPad(pads[i],&n,&x,&y);tmnxPadUpdate(&padBank,i,n,x,y);
+ }
+ const TmnxPadSample p=tmnxPadRead(0);
+ pad=(circlePosition){p.dx,p.dy};
+#ifdef TMNX_XBOX
+ buttons=p.held;pressed=p.down;
+#else
+ const u32 n=p.held|keyboardPad();pressed=n&~buttons;buttons=n;
+#endif
+#else
+ u32 n;int x,y;readPad(ctl,&n,&x,&y);
+ pad=(circlePosition){(s16)x,(s16)y};
+#ifndef TMNX_XBOX
+ n|=keyboardPad();
+#endif
+ pressed=n&~buttons;buttons=n;
+#endif
+}
 u32 hidKeysHeld(void){return buttons;}u32 hidKeysDown(void){return pressed;}void hidCircleRead(circlePosition*d){if(d)*d=pad;}
 void aptHook(aptHookCookie*h,void(*f)(APT_HookType,void*),void*p){if(h){h->fn=f;h->user=p;hook=h;}}
 bool aptMainLoop(void){events();return alive&&init;}
@@ -279,7 +354,13 @@ void gfxExit(void){
 #ifdef TMNX_ADAPTIVE_SCANOUT
  tmnxAdaptiveInvalidate(&trackedOutput);
 #endif
- init=false;tmnxThreadsStop();tmnxRenderSetPresenter(NULL,NULL);if(ctl)SDL_GameControllerClose(ctl);
+ init=false;tmnxThreadsStop();tmnxRenderSetPresenter(NULL,NULL);
+#ifdef TMNX_LOCAL_COOP
+ for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++)closePad(i);
+ memset(&padBank,0,sizeof(padBank));
+#else
+ if(ctl)SDL_GameControllerClose(ctl);
+#endif
 #if !defined(TMNX_XBOX) || !TMNX_CRTC_SCANOUT
  if(screen)SDL_DestroyTexture(screen);if(pr)SDL_DestroyRenderer(pr);if(wnd)SDL_DestroyWindow(wnd);
 #endif

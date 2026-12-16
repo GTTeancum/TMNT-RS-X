@@ -6,9 +6,9 @@ BUILD ?= $(abspath build)
 all: stage
 	bash tools/build.sh "$(BUILD)" "$(GAME_ROOT)"
 stage:
-	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" --stage "$(BUILD)/stage"
+	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" --stage "$(BUILD)/stage" $(if $(filter 1,$(LOCAL_COOP)),--local-coop)
 check:
-	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)"
+	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" $(if $(filter 1,$(LOCAL_COOP)),--local-coop)
 	bash tools/host-check.sh
 	$(PYTHON) tools/test-pack-xbox-data.py
 sdk-libs:

@@ -19,6 +19,8 @@
 /build_playtest/
 /build_recorder/
 /build_survtest/
+/coop-build/
+/coop-host-test-*/
 *.3dsx
 *.elf
 *.smdh

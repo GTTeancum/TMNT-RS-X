@@ -26,6 +26,9 @@ case "${AUDIO_BACKEND:-analog}" in
   *) echo 'AUDIO_BACKEND must be analog or irq' >&2; exit 2;;
 esac
 flags=(-std=gnu11 -ffunction-sections -fdata-sections -fno-fast-math -Wno-unused-command-line-argument -DTMNX_XBOX)
+if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
+  flags+=(-DTMNX_LOCAL_COOP)
+fi
 includes=(-I"$x/compat" -I"$x/include" -I"$stage/include" -I"$stage/source")
 shared=("${flags[@]}" -O1 -D__3DS__ "${includes[@]}" -include "$x/compat/posix.h" -include "$x/compat/fs-wrap.h" -Werror=implicit-function-declaration)
 # No playtest cheats, debug-room entrypoints, recorder overrides or scripted inputs.
