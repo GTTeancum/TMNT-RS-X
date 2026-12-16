@@ -266,11 +266,9 @@ static void coopHudStart(void)
 {
 	for (unsigned id = 0; id < gCoop.party.count; id++) {
 		if (id) hudPanelStart(gCoop.hud[id], coopPlayer(id));
-		hudSetLocalPlayer(gCoop.hud[id], id + 1);
+		hudSetLocalPlayer(gCoop.hud[id], gCoop.party.member[id].seat + 1);
 	}
 }
-
-static const float kCoopHudXY[TMNX_LOCAL_SEATS][2] = { {0,0}, {250,0}, {0,165}, {250,165} };
 
 static void coopHudTick(void)
 {
@@ -279,7 +277,7 @@ static void coopHudTick(void)
 		Hud* const h = gCoop.hud[id];
 		const u32 keys = gCoop.down[id];
 		hudButtonsPressed(h, !!(keys & KEY_A), !!(keys & KEY_X), !!(keys & KEY_L));
-		hudPanelTick(h, coopPlayer(id), kCoopHudXY[id][0], kCoopHudXY[id][1], FRAME_TIME);
+		hudPanelTick(h, coopPlayer(id), 0, 0, FRAME_TIME);
 	}
 }
 
@@ -287,10 +285,7 @@ static void coopHudDraw(void)
 {
 	for (unsigned id = 0; id < gCoop.party.count; id++) {
 		if (id) hudPanelDraw(gCoop.hud[id], 0, 0);
-		if (!tmnxPadRead(gCoop.party.member[id].seat).attached) {
-			const GameFont* const f = fontNamed("AverageJoe");
-			if (f) menuDrawTextAligned(f, "RECONNECT", kCoopHudXY[id][0] + 66, kCoopHudXY[id][1] + 58,
-			                           1, 0.8f, C2D_Color32(255, 224, 96, 255), C2D_Color32(0, 0, 0, 255));
-		}
+		if (!tmnxPadRead(gCoop.party.member[id].seat).attached)
+			hudDrawLocalReconnect(gCoop.hud[id]);
 	}
 }

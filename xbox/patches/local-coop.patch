@@ -333,35 +333,92 @@
 +		gameRunParty(top, choice->animProject, choice->palette, choice->difficulty, &gs, &choice->localParty);
 --- a/source/hud.h
 +++ b/source/hud.h
-@@ -74,1 +74,3 @@
--void hudPanelDraw(Hud* h, float ox, float oy);
-+void hudPanelDraw(Hud* h, float ox, float oy);
+@@ -74,0 +75,4 @@
++// playerNumber is the stable local seat (1–4), not an authored cast index.
 +void hudSetLocalPlayer(Hud* h, unsigned playerNumber);
++void hudDrawLocalReconnect(const Hud* h);
 +void hudPartyOverlayTick(Hud* h, struct Player* pl, float dt);
 --- a/source/hud.c
 +++ b/source/hud.c
-@@ -168,2 +168,3 @@
--struct Hud {
--	HudEnv env;
-+struct Hud {
-+	HudEnv env;
+@@ -17,0 +18 @@
++#include <tmnx-pad-state.h>
+@@ -169,0 +171 @@
 +	unsigned localPlayerNumber; // 0: original HUD; 1–4: authored player marker and Xbox revive prompt
-@@ -2146,4 +2147,3 @@
--void hudPanelStart(Hud* h, Player* pl)
--{
--	hudStart(h, NULL, pl);
--	if (!h || !h->ok)
-+static void hudPrepareCoopOverlay(Hud* h)
+@@ -257,0 +260,13 @@
++// Keep native-size panels in four fixed slots in the shared 400x240 viewport,
++// inset by five percent on each side/top for a TV. Sparse seats leave gaps.
++typedef struct { float left, right, top; } HudLocalSlot;
++
++static HudLocalSlot hudLocalSlot(unsigned playerNumber)
 +{
-+	if (!h || !h->ok)
-@@ -2164,4 +2164,17 @@
--	h->reviveShown = false;
--}
--
--void hudPanelSkipStatAnimations(Hud* h)
-+	h->reviveShown = false;
++	const int inset = SCREEN_W / 20;
++	const int width = SCREEN_W - 2 * inset;
++	const int seat = (int)playerNumber - 1;
++	return (HudLocalSlot){ inset + width * seat / TMNX_LOCAL_SEATS,
++	                       inset + width * (seat + 1) / TMNX_LOCAL_SEATS, SCREEN_H / 20 };
 +}
 +
+@@ -1501,0 +1517,5 @@
++	if (h->localPlayerNumber) {
++		const HudLocalSlot slot = hudLocalSlot(h->localPlayerNumber);
++		x += slot.left;
++		y += slot.top;
++	}
+@@ -1755,0 +1776,27 @@
++// Let labels (including animated stat text) grow only into their own seat.
++// Preserve their authored anchors and fixed-size button glyph when possible.
++// A pixel of padding on either side covers the actual text origin rounding.
++static float fitLocalText(HudLocalSlot slot, float ox, float* x, float scale, float advance,
++                          int alignment, float glyphWidth, bool glyphOnly, float shadowX)
++{
++	const float lo = ox + slot.left + 1 - fminf(shadowX, 0);
++	const float hi = ox + slot.right - 1 - fmaxf(shadowX, 0);
++	const float left = alignment == 1 ? ceilf(advance * 0.5f) : alignment == 2 ? advance : 0;
++	const float right = fmaxf(0, advance - left);
++	if (glyphOnly) {
++		*x = fminf(fmaxf(*x, lo + left), hi - right);
++		return scale;
++	}
++	if (glyphWidth > 0) {
++		// Treat a button and its label as one left-aligned run: slide them
++		// together before letting a long label collapse next to the glyph.
++		if (right > 0) scale = fminf(scale, (hi - lo - glyphWidth) / right);
++		*x = fminf(fmaxf(*x, lo), hi - glyphWidth - right * scale);
++		return scale;
++	}
++	*x = fminf(fmaxf(*x, lo + (left > 0 ? 1.0f : 0)), hi - (right > 0 ? 1.0f : 0));
++	if (left > 0) scale = fminf(scale, (*x - lo) / left);
++	if (right > 0) scale = fminf(scale, (hi - *x) / right);
++	return fmaxf(0, scale);
++}
++
+@@ -1765,0 +1813,2 @@
++	const bool localPanel = h->localPlayerNumber && s == &h->hud &&
++	                        h->panel >= 0 && menuIsInside(&s->menu, i, h->panel);
+@@ -1772,0 +1822,3 @@
++			if (localPanel && h->glyphs[g].ok)
++				fitLocalText(hudLocalSlot(h->localPlayerNumber), ox, &x, 1,
++				             (float)h->glyphs[g].w, d->alignment, 0, true, 0);
+@@ -1784 +1836,6 @@
+-	float gw = g >= 0 && h->glyphs[g].ok ? (float)h->glyphs[g].w : 0;
++	const float gw = g >= 0 && h->glyphs[g].ok ? (float)h->glyphs[g].w : 0;
++	float scale = c->scale;
++	if (localPanel)
++		scale = fitLocalText(hudLocalSlot(h->localPlayerNumber), ox, &x, scale,
++		                     fontMeasureWidth(f, text), g >= 0 ? 0 : d->alignment, gw, false,
++		                     d->dropShadowOffset[0]);
+@@ -1789 +1846 @@
+-		menuDrawTextAligned(f, text, sx + gw, sy, g >= 0 ? 0 : d->alignment, c->scale, c->shadow,
++		menuDrawTextAligned(f, text, sx + gw, sy, g >= 0 ? 0 : d->alignment, scale, c->shadow,
+@@ -1794 +1851 @@
+-	menuDrawTextAligned(f, text, x + gw, y, g >= 0 ? 0 : d->alignment, c->scale, c->color, c->outline);
++	menuDrawTextAligned(f, text, x + gw, y, g >= 0 ? 0 : d->alignment, scale, c->color, c->outline);
+@@ -2146 +2203 @@
+-void hudPanelStart(Hud* h, Player* pl)
++static void hudPrepareCoopOverlay(Hud* h)
+@@ -2148 +2204,0 @@
+-	hudStart(h, NULL, pl);
+@@ -2166,0 +2223,26 @@
 +void hudPanelStart(Hud* h, Player* pl)
 +{
 +	hudStart(h, NULL, pl);
@@ -370,29 +427,37 @@
 +
 +void hudSetLocalPlayer(Hud* h, unsigned playerNumber)
 +{
-+	if (!h || !h->ok || playerNumber < 1 || playerNumber > 4) return;
++	if (!h || !h->ok || playerNumber < 1 || playerNumber > TMNX_LOCAL_SEATS) return;
 +	h->localPlayerNumber = playerNumber;
 +	hudPrepareCoopOverlay(h);
 +}
 +
-+void hudPanelSkipStatAnimations(Hud* h)
-@@ -2177,2 +2190,8 @@
--	panelTick(h, pl, x, y, dt);
--	// (Player.Tick's: its revive bubble, reset as it shows, held while it's being revived; the 1-UP)
-+	panelTick(h, pl, x, y, dt);
++void hudDrawLocalReconnect(const Hud* h)
++{
++	if (!h || !h->ok || !h->localPlayerNumber || !h->fonts[1]) return;
++	const HudLocalSlot slot = hudLocalSlot(h->localPlayerNumber);
++	char label[] = "P1 RECONNECT";
++	label[1] = (char)('0' + h->localPlayerNumber);
++	float x = (slot.left + slot.right) * 0.5f;
++	const GameFont* const f = h->fonts[1];
++	const float scale = fitLocalText(slot, 0, &x, 0.8f, fontMeasureWidth(f, label), 1, 0, false, 0);
++	// Below the panel's lowest authored line (the Radical prompt at y=63).
++	menuDrawTextAligned(f, label, x, slot.top + 76, 1, scale, rgba(255, 224, 96, 255), kBlack);
++}
++
+@@ -2177,0 +2260,6 @@
 +	hudPartyOverlayTick(h, pl, dt);
 +}
 +
 +void hudPartyOverlayTick(Hud* h, Player* pl, float dt)
 +{
 +	if (!h || !h->ok || !pl) return;
-+	// (Player.Tick's: its revive bubble, reset as it shows, held while it's being revived; the 1-UP)
-@@ -2330,1 +2349,3 @@
+@@ -2330 +2418,3 @@
 -			const char* anims[3] = { "Bubbleunderlay", "Bubbleframe", "Bubbleoverlayp1" };
 +			static const char* const marker[4] = { "Bubbleoverlayp1", "Bubbleoverlayp2", "Bubbleoverlayp3", "Bubbleoverlayp4" };
 +			const unsigned id = h->localPlayerNumber ? h->localPlayerNumber - 1 : 0;
 +			const char* anims[3] = { "Bubbleunderlay", "Bubbleframe", marker[id] };
-@@ -2411,1 +2432,4 @@
+@@ -2411 +2501,4 @@
 -		drawButtonText(h, h->fonts[1], 5, gx + 16, gy + 16, 1, kWhite);
 +		if (h->localPlayerNumber && h->fonts[1])
 +			menuDrawTextAligned(h->fonts[1], "WHITE", gx + 16, gy + 12, 1, 0.7f, kWhite, kBlack);
