@@ -1,0 +1,2284 @@
+diff --git a/.gitignore b/.gitignore
+index bb25015..2c013c1 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -19,6 +19,8 @@
+ /build_playtest/
+ /build_recorder/
+ /build_survtest/
++/coop-build/
++/coop-host-test-*/
+ *.3dsx
+ *.elf
+ *.smdh
+diff --git a/xbox/Makefile b/xbox/Makefile
+index c1ae9d9..43f922a 100644
+--- a/xbox/Makefile
++++ b/xbox/Makefile
+@@ -6,9 +6,9 @@ BUILD ?= $(abspath build)
+ all: stage
+ 	bash tools/build.sh "$(BUILD)" "$(GAME_ROOT)"
+ stage:
+-	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" --stage "$(BUILD)/stage"
++	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" --stage "$(BUILD)/stage" $(if $(filter 1,$(LOCAL_COOP)),--local-coop)
+ check:
+-	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)"
++	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" $(if $(filter 1,$(LOCAL_COOP)),--local-coop)
+ 	bash tools/host-check.sh
+ 	$(PYTHON) tools/test-pack-xbox-data.py
+ sdk-libs:
+diff --git a/xbox/src/runtime.c b/xbox/src/runtime.c
+index 2a2c7b6..c0197f1 100644
+--- a/xbox/src/runtime.c
++++ b/xbox/src/runtime.c
+@@ -7,6 +7,9 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#ifdef TMNX_LOCAL_COOP
++#include "tmnx-pad-state.h"
++#endif
+ #ifdef TMNX_XBOX
+ #include <windows.h>
+ #include <hal/video.h>
+@@ -46,7 +49,13 @@ static bool alive=true,dsMode;
+ static Uint64 freq,paceStart,bootCounter,bootMs;static unsigned paceTimes;
+ static bool init;
+ static PrintConsole console,*current=&console;
+-static SDL_GameController *ctl;static aptHookCookie *hook;static u32 buttons,pressed;
++#ifdef TMNX_LOCAL_COOP
++static SDL_GameController *pads[TMNX_LOCAL_SEATS];
++static TmnxPadBank padBank;
++#else
++static SDL_GameController *ctl;
++#endif
++static aptHookCookie *hook;static u32 buttons,pressed;
+ static circlePosition pad;static unsigned long frame;static char where[96]="boot";
+ #if defined(TMNX_XBOX) && defined(TMNX_COM_DIAGNOSTICS)
+ static void ioout(uint16_t p,uint8_t v){__asm__ volatile("outb %0,%1"::"a"(v),"Nd"(p));}
+@@ -109,8 +118,48 @@ size_t envGetHeapSize(void){
+ size_t envGetLinearHeapSize(void){return envGetHeapSize();}
+ void* linearAlloc(size_t size){if(!size||size>SIZE_MAX-31)return NULL;return aligned_alloc(32,(size+31)&~(size_t)31);}
+ void linearFree(void*p){free(p);}
++#ifdef TMNX_LOCAL_COOP
++static void closePad(unsigned seat)
++{
++ if(pads[seat])SDL_GameControllerClose(pads[seat]);
++ pads[seat]=NULL;
++ tmnxPadDetach(&padBank,seat);
++}
++static void checkpad(void)
++{
++ SDL_LockJoysticks();
++ for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++)
++  if(pads[i]&&!SDL_GameControllerGetAttached(pads[i]))closePad(i);
++ const int count=SDL_NumJoysticks();
++ for(int i=0;i<count;i++){
++  if(!SDL_IsGameController(i))continue;
++  const SDL_JoystickID id=SDL_JoystickGetDeviceInstanceID(i);
++  unsigned port=0;
++#ifdef TMNX_XBOX
++  /* The pinned nxdk XID backend returns original Xbox port numbers 1–4,
++     not the transient enumeration position. */
++  const int physical=SDL_JoystickGetDevicePlayerIndex(i);
++  if(physical>0&&physical<=TMNX_LOCAL_SEATS)port=(unsigned)physical;
++#endif
++  const int seat=tmnxPadSeatFor(&padBank,id,port);
++  if(seat<0)continue;
++  SDL_GameController *c=SDL_GameControllerOpen(i);
++  if(!c)continue;
++  if(SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c))!=id){SDL_GameControllerClose(c);continue;}
++  pads[seat]=c;
++  tmnxPadAttach(&padBank,(unsigned)seat,id,port);
++ }
++ SDL_UnlockJoysticks();
++}
++TmnxPadSample tmnxPadRead(unsigned seat)
++{
++ return seat<TMNX_LOCAL_SEATS?padBank.seat[seat].input:(TmnxPadSample){0};
++}
++void tmnxPadLobbyOpen(void){tmnxPadForgetDetachedHostSeats(&padBank);checkpad();}
++#else
+ static void checkpad(void){if(ctl&&SDL_GameControllerGetAttached(ctl))return;if(ctl){SDL_GameControllerClose(ctl);ctl=NULL;}
+  for(int i=0;i<SDL_NumJoysticks();i++)if(SDL_IsGameController(i)&&(ctl=SDL_GameControllerOpen(i)))break;}
++#endif
+ static void events(void){if(!init)return;SDL_Event e;while(SDL_PollEvent(&e)){if(e.type==SDL_QUIT)alive=false;
+  if(e.type==SDL_CONTROLLERDEVICEADDED||e.type==SDL_CONTROLLERDEVICEREMOVED)checkpad();
+  if(e.type==SDL_APP_DIDENTERFOREGROUND&&hook&&hook->fn)hook->fn(APTHOOK_ONWAKEUP,hook->user);}}
+@@ -118,19 +167,45 @@ struct km{SDL_GameControllerButton key;u32 code;};static const struct km keys[]=
+ {SDL_CONTROLLER_BUTTON_A,KEY_A},{SDL_CONTROLLER_BUTTON_B,KEY_B},{SDL_CONTROLLER_BUTTON_X,KEY_X},{SDL_CONTROLLER_BUTTON_Y,KEY_Y},
+ {SDL_CONTROLLER_BUTTON_START,KEY_START},{SDL_CONTROLLER_BUTTON_BACK,KEY_SELECT},{SDL_CONTROLLER_BUTTON_DPAD_UP,KEY_DUP},{SDL_CONTROLLER_BUTTON_DPAD_DOWN,KEY_DDOWN},{SDL_CONTROLLER_BUTTON_DPAD_LEFT,KEY_DLEFT},{SDL_CONTROLLER_BUTTON_DPAD_RIGHT,KEY_DRIGHT},
+ {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,KEY_ZR},{SDL_CONTROLLER_BUTTON_LEFTSHOULDER,KEY_ZL}};
+-void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();u32 n=0;int dx=0,dy=0;
++static void readPad(SDL_GameController* ctl,u32* held,int* x,int* y){u32 n=0;int dx=0,dy=0;
+  if(ctl){for(size_t k=0;k<sizeof keys/sizeof *keys;k++)if(SDL_GameControllerGetButton(ctl,keys[k].key))n|=keys[k].code;
+  dx=SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTX);dy=-((int)SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTY));
+  if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERLEFT)>10000)n|=KEY_L;
+  if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>10000)n|=KEY_R;}
++ *x=dx*156/32768;*y=dy*156/32768;
++ if(*x>46)n|=BIT(28);if(*x< -46)n|=BIT(29);if(*y>46)n|=BIT(30);if(*y< -46)n|=BIT(31);
++ *held=n;
++}
+ #ifndef TMNX_XBOX
++static u32 keyboardPad(void){u32 n=0;
+  const Uint8*k=SDL_GetKeyboardState(NULL); if(k[SDL_SCANCODE_Z])n|=KEY_A;if(k[SDL_SCANCODE_X])n|=KEY_B;if(k[SDL_SCANCODE_A])n|=KEY_X;if(k[SDL_SCANCODE_S])n|=KEY_Y;
+  if(k[SDL_SCANCODE_RETURN])n|=KEY_START;if(k[SDL_SCANCODE_BACKSPACE])n|=KEY_SELECT;
+  if(k[SDL_SCANCODE_LEFT])n|=KEY_DLEFT;if(k[SDL_SCANCODE_RIGHT])n|=KEY_DRIGHT;if(k[SDL_SCANCODE_UP])n|=KEY_DUP;if(k[SDL_SCANCODE_DOWN])n|=KEY_DDOWN;
++ return n;
++}
+ #endif
+- pad.dx=(s16)(dx*156/32768);pad.dy=(s16)(dy*156/32768);
+- if(pad.dx>46)n|=BIT(28);if(pad.dx< -46)n|=BIT(29);if(pad.dy>46)n|=BIT(30);if(pad.dy< -46)n|=BIT(31);
+- pressed=n&~buttons;buttons=n;}
++void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();
++#ifdef TMNX_LOCAL_COOP
++ for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++){
++  if(!pads[i])continue;
++  u32 n;int x,y;readPad(pads[i],&n,&x,&y);tmnxPadUpdate(&padBank,i,n,x,y);
++ }
++ const TmnxPadSample p=tmnxPadRead(0);
++ pad=(circlePosition){p.dx,p.dy};
++#ifdef TMNX_XBOX
++ buttons=p.held;pressed=p.down;
++#else
++ const u32 n=p.held|keyboardPad();pressed=n&~buttons;buttons=n;
++#endif
++#else
++ u32 n;int x,y;readPad(ctl,&n,&x,&y);
++ pad=(circlePosition){(s16)x,(s16)y};
++#ifndef TMNX_XBOX
++ n|=keyboardPad();
++#endif
++ pressed=n&~buttons;buttons=n;
++#endif
++}
+ u32 hidKeysHeld(void){return buttons;}u32 hidKeysDown(void){return pressed;}void hidCircleRead(circlePosition*d){if(d)*d=pad;}
+ void aptHook(aptHookCookie*h,void(*f)(APT_HookType,void*),void*p){if(h){h->fn=f;h->user=p;hook=h;}}
+ bool aptMainLoop(void){events();return alive&&init;}
+@@ -279,7 +354,13 @@ void gfxExit(void){
+ #ifdef TMNX_ADAPTIVE_SCANOUT
+  tmnxAdaptiveInvalidate(&trackedOutput);
+ #endif
+- init=false;tmnxThreadsStop();tmnxRenderSetPresenter(NULL,NULL);if(ctl)SDL_GameControllerClose(ctl);
++ init=false;tmnxThreadsStop();tmnxRenderSetPresenter(NULL,NULL);
++#ifdef TMNX_LOCAL_COOP
++ for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++)closePad(i);
++ memset(&padBank,0,sizeof(padBank));
++#else
++ if(ctl)SDL_GameControllerClose(ctl);
++#endif
+ #if !defined(TMNX_XBOX) || !TMNX_CRTC_SCANOUT
+  if(screen)SDL_DestroyTexture(screen);if(pr)SDL_DestroyRenderer(pr);if(wnd)SDL_DestroyWindow(wnd);
+ #endif
+diff --git a/xbox/tools/build.sh b/xbox/tools/build.sh
+index 6fcaffa..013a9be 100644
+--- a/xbox/tools/build.sh
++++ b/xbox/tools/build.sh
+@@ -26,6 +26,9 @@ case "${AUDIO_BACKEND:-analog}" in
+   *) echo 'AUDIO_BACKEND must be analog or irq' >&2; exit 2;;
+ esac
+ flags=(-std=gnu11 -ffunction-sections -fdata-sections -fno-fast-math -Wno-unused-command-line-argument -DTMNX_XBOX)
++if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
++  flags+=(-DTMNX_LOCAL_COOP)
++fi
+ includes=(-I"$x/compat" -I"$x/include" -I"$stage/include" -I"$stage/source")
+ shared=("${flags[@]}" -O1 -D__3DS__ "${includes[@]}" -include "$x/compat/posix.h" -include "$x/compat/fs-wrap.h" -Werror=implicit-function-declaration)
+ # No playtest cheats, debug-room entrypoints, recorder overrides or scripted inputs.
+diff --git a/xbox/tools/prepare.py b/xbox/tools/prepare.py
+index 694b15d..ad396d3 100644
+--- a/xbox/tools/prepare.py
++++ b/xbox/tools/prepare.py
+@@ -33,6 +33,7 @@ def main():
+     p = argparse.ArgumentParser(description=__doc__)
+     p.add_argument("--root", type=Path, default=XBOX.parent, help="checkout containing source/ and include/")
+     p.add_argument("--stage", type=Path, help="output directory for patched sources (default: verify only)")
++    p.add_argument("--local-coop", action="store_true", help="apply the separate, opt-in Xbox local-play overlay")
+     a=p.parse_args()
+     rows=source_files(a.root.resolve())
+     with tempfile.TemporaryDirectory(prefix="tmnt-engine-") as tmp:
+@@ -40,6 +41,9 @@ def main():
+         for rel, src in rows:
+             q=stage / rel; q.parent.mkdir(parents=True, exist_ok=True); q.write_bytes(src.read_bytes())
+         subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",str(XBOX / "patches/engine-platform.patch")],cwd=stage,check=True)
++        if a.local_coop:
++            subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
++                            str(XBOX / "patches/local-coop.patch")],cwd=stage,check=True)
+         sources=sorted(q for q in (stage / "source").glob("*.c") if q.name not in SKIP)
+         if len(sources)!=60: raise SystemExit(f"Expected 60 shared translation units; got {len(sources)}")
+         if a.stage:
+@@ -59,6 +63,7 @@ def main():
+                 q.parent.mkdir(parents=True,exist_ok=True)
+                 b=(stage/rel).read_bytes()
+                 if not q.is_file() or q.read_bytes()!=b: q.write_bytes(b)
+-            marker.write_text("TMNT-RS-X staged engine\n")
+-    print("Verified 171 original engine sources/headers, eight platform patches, and 60 shared C units.")
++            marker.write_text("TMNT-RS-X staged engine" + (" local co-op" if a.local_coop else "") + "\n")
++    print("Verified 171 original engine sources/headers, eight platform patches, and 60 shared C units." +
++          (" Local co-op overlay included." if a.local_coop else ""))
+ if __name__=="__main__": main()
+diff --git a/xbox/LOCAL-COOP.md b/xbox/LOCAL-COOP.md
+new file mode 100644
+index 0000000..cb02fd4
+--- /dev/null
++++ b/xbox/LOCAL-COOP.md
+@@ -0,0 +1,15 @@
++# Local co-op development build
++
++This private experiment keeps the pinned game logic and owned assets. The ordinary Xbox build does not enable it. To stage a separate local-play-only build, use `make -C xbox LOCAL_COOP=1 BUILD=/path/to/private/build stage`. The normal Xbox link script recognizes that stage's opt-in marker. No Xbox Live or System Link changes are made.
++
++Story and Arcade use their existing Character Select. With multiple controllers attached it shows the first four original panels. Extra players press Start or A to join, choose an available hero, and ready individually. P1 launches once all joined players have readied. Survival and the tutorial retain their own controls, and the one-player menu and gameplay route remain unchanged.
++
++The original Xbox White button uses the existing cheer/revive action. Left trigger still taunts. Controller disconnection clears input but leaves that player's slot assigned; reconnect on the same physical port, release held controls, and then play on. No late join from an unassigned mid-stage slot. Joined controllers can pause, and one failed player does not trigger team game-over. A team continue retains each player's score and restarts lives using the existing continue flow.
++
++Use only a private, prepared asset directory for the headless controls:
++
++```sh
++bash xbox/tools/test-local-coop.sh /path/to/TMN3DS /path/to/this/checkout/host-coop-tests /path/to/private/build/stage
++```
++
++The controls distinguish original game state and authored wave selection from live visual, audio, and hardware verification. The optional build refuses a party that cannot reserve eight MiB after loading, rather than silently substituting a solo stage. The reserve is a fail-closed policy, not a measured guarantee of four-player load peaks or Xbox frame rate.
+diff --git a/xbox/compat/tmnx-coop-game.inl b/xbox/compat/tmnx-coop-game.inl
+new file mode 100644
+index 0000000..2c54fd1
+--- /dev/null
++++ b/xbox/compat/tmnx-coop-game.inl
+@@ -0,0 +1,282 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Xbox local party glue for the shared game.c. No new game loop, actors,
++ * physics, enemy behavior, combat actions, level scripts, or art. */
++
++#define COOP_RESERVE_BYTES (8u * 1024u * 1024u)
++#include <tmnx-coop-scene.inl>
++
++static struct {
++	TmnxLocalParty party;
++	Player* extra; /* Allocate only occupied slots. P1 remains the original gPlayer. */
++	int character[TMNX_LOCAL_SEATS];
++	Hud* hud[TMNX_LOCAL_SEATS];
++	PlayerInput frameInput[TMNX_LOCAL_SEATS]; /* playerSetInput borrows, not copies. */
++	float stickX[TMNX_LOCAL_SEATS], stickY[TMNX_LOCAL_SEATS];
++	u32 suppress[TMNX_LOCAL_SEATS], down[TMNX_LOCAL_SEATS];
++	int score[TMNX_LOCAL_SEATS], lives[TMNX_LOCAL_SEATS];
++	unsigned inScene, pauseOwner;
++	bool carry;
++} gCoop;
++
++static bool coopActive(void) { return gCoop.party.count > 1; }
++static Player* coopPlayer(unsigned id) { return id ? &gCoop.extra[id - 1] : &gPlayer; }
++static int coopId(const Player* p)
++{
++	for (unsigned i = 0; i < gCoop.party.count; i++)
++		if (coopPlayer(i) == p) return (int)i;
++	return -1;
++}
++
++static int coopPalette(const Player* p)
++{
++	const int id = coopId(p);
++	return id > 0 ? gCoop.party.member[id].palette : gPlayerPalette;
++}
++
++static SaveHero* coopStoryHero(const Player* p)
++{
++	return coopId(p) > 0 && p->chr ? saveHero(saveGet(), p->chr->name) : gStoryHero;
++}
++
++static bool coopReserve(size_t need)
++{
++#ifdef TMNX_XBOX
++	const size_t freeBytes = linearSpaceFree();
++	return freeBytes >= COOP_RESERVE_BYTES && need <= freeBytes - COOP_RESERVE_BYTES;
++#else
++	(void)need;
++	return true;
++#endif
++}
++
++static void coopDispose(void)
++{
++	for (unsigned id = 1; id < TMNX_LOCAL_SEATS; id++)
++		hudDestroy(gCoop.hud[id]);
++	free(gCoop.extra);
++	memset(&gCoop, 0, sizeof(gCoop));
++}
++
++static bool coopSetup(const TmnxLocalParty* party, const Characters* chars, int p1, Hud* hud, const HudEnv* env)
++{
++	if (!party || party->count <= 1) return true;
++	if (party->count > SCENE_MAX_PLAYERS || party->count > TMNX_LOCAL_SEATS || !hud || party->member[0].seat != 0 ||
++	    !coopReserve((party->count - 1) * sizeof(Player))) return false;
++	TmnxLocalParty checked = {0};
++	for (unsigned id = 0; id < party->count; id++) {
++		const TmnxLocalMember* m = &party->member[id];
++		if (!memchr(m->animProject, '\0', sizeof(m->animProject)) ||
++		    !tmnxPartyAppend(&checked, m->seat, m->animProject, m->palette > 0 ? m->palette : DEFAULT_PALETTE)) return false;
++		int which = -1;
++		char folder[40];
++		snprintf(folder, sizeof(folder), "/%s/", m->animProject);
++		for (unsigned i = 0; i < chars->hdr->count; i++)
++			if (strstr(chars->chars[i].animSet, folder)) { which = (int)i; break; }
++		if (which < 0 || (!id && which != p1)) return false;
++		gCoop.character[id] = which;
++	}
++	gCoop.extra = calloc(checked.count - 1, sizeof(*gCoop.extra));
++	if (!gCoop.extra) return false;
++	gCoop.hud[0] = hud;
++	for (unsigned id = 1; id < checked.count; id++)
++		if (!(gCoop.hud[id] = hudCreate(env))) { coopDispose(); return false; }
++	gCoop.party = checked;
++	return true;
++}
++
++static void coopBindScene(Scene* s, const Characters* chars)
++{
++	s->sessionCharacterCount = (int)gCoop.party.count;
++	s->localPlayerCount = gCoop.party.count;
++	for (unsigned id = 0; id < gCoop.party.count; id++) {
++		s->localPlayers[id] = coopPlayer(id);
++		s->sessionCharacters[id] = chars->chars[gCoop.character[id]].name;
++	}
++}
++
++/* playerInit adds the actor immediately; detach before waiting for an
++ * authored spawn. On transfers, unlink before reusing the same Player. */
++static void coopDetach(Scene* scene, Player* p)
++{
++	if (!scene->started && scene->levelCount > 0 && scene->level[scene->levelCount - 1] == &p->c.obj)
++		scene->level[--scene->levelCount] = NULL;
++	sceneUnlinkAll(scene, &p->c.obj);
++	sceneRemovePlayer(scene, p);
++	sceneRemoveObject(scene, &p->c.obj);
++}
++
++static bool coopSpawn(Scene* scene, int id, Vec3 pos, bool forced)
++{
++	if (id < 0 || (unsigned)id >= gCoop.party.count || scene->localPlayerCount != gCoop.party.count ||
++	    (gCoop.inScene & (1u << id)) || scene->objectCount >= SCENE_MAX_OBJECTS ||
++	    scene->playerCount >= SCENE_MAX_PLAYERS) return false;
++	Player* const p = coopPlayer((unsigned)id);
++	if (p->c.scene != scene || p->lifeCount <= 0) return false;
++	p->c.obj.active = true;
++	sceneAdd(scene, &p->c.obj);
++	playerLinkMessages(p);
++	playerSpawn(p, pos.x, pos.y, pos.z, forced);
++	if (!gCoop.inScene && scene->camera)
++		cameraAddTarget(scene->camera, p->c.obj.pos.x, p->c.obj.pos.y, p->c.floorHeight);
++	gCoop.inScene |= 1u << id;
++	if (id == 0) gPlayerIn = true;
++	return true;
++}
++
++static bool coopLoadVoice(const char* path)
++{
++	const char* p = strstr(path, "Players/");
++	if (!p) return false;
++	char folder[64], rel[96], full[256];
++	p += 8;
++	snprintf(folder, sizeof(folder), "%.*s", (int)strcspn(p, "/"), p);
++	if (audioBankLoaded(folder)) return true;
++	snprintf(rel, sizeof(rel), "sound/%s.bnk", folder);
++	dataPath(rel, full, sizeof(full));
++	FILE* f = fopen(full, "rb");
++	if (!f) return false;
++	const long n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
++	fclose(f);
++	return n > 8 && coopReserve((size_t)n) && audioLoadBank(folder);
++}
++
++static bool coopInitActor(unsigned id, Scene* scene, const Characters* chars, const AttackList* attacks,
++                          const PlayerCarry* carry, bool atLevelStart)
++{
++	const TchrCharacter* c = &chars->chars[gCoop.character[id]];
++	Player* const p = coopPlayer(id);
++	const AnimSet* set = dataSet(c->animSet);
++	if (!set || !coopReserve(0) || scene->objectCount >= SCENE_MAX_OBJECTS) return false;
++	playerInit(p, c, &chars->hdr->settings, set, attacks, scene, NULL, NULL);
++	const LvlPlayerClass* cls = levelPlayerClass(&gLevel, c->name);
++	if (cls) playerSetClass(p, cls);
++	if (carry) {
++		playerApplyCarry(p, carry);
++	} else if (gStory) {
++		const SaveHero* h = saveHero(saveGet(), c->name);
++		playerSetStoryProgress(p, h ? h->powerLevel : 0, h ? h->score : 0);
++	} else if (gCoop.carry) {
++		p->score = gCoop.score[id];
++		p->lifeCount = gCoop.lives[id];
++	}
++	coopDetach(scene, p);
++	if (atLevelStart) preloadPlayer(&gLevel, scene, p, set, true);
++	return coopReserve(0);
++}
++
++static void coopArchiveArcade(int continueLives)
++{
++	for (unsigned id = 1; id < gCoop.party.count; id++) {
++		const Player* p = coopPlayer(id);
++		gCoop.score[id] = p->score;
++		gCoop.lives[id] = continueLives >= 0 ? continueLives : p->lifeCount;
++	}
++	gCoop.carry = coopActive();
++}
++
++static void coopKeepHeroes(void)
++{
++	for (unsigned id = 1; id < gCoop.party.count; id++) {
++		const Player* p = coopPlayer(id);
++		SaveHero* h = p->chr ? saveHero(saveGet(), p->chr->name) : NULL;
++		if (h) { h->score = p->score; h->powerLevel = p->powerLevel; }
++	}
++}
++
++static bool coopWiped(const Player* solo)
++{
++	if (!coopActive())
++		return gPlayerIn && (solo->c.state == PLAYER_STATE_KO || solo->c.state == PLAYER_STATE_KO_BNO) && solo->lifeCount <= 0;
++	return coopSceneWiped(solo->c.scene);
++}
++
++static void coopNeutralAfterPause(void)
++{
++	for (unsigned i = 0; i < gCoop.party.count; i++) {
++		const TmnxPadSample pad = tmnxPadRead(gCoop.party.member[i].seat);
++		gCoop.suppress[i] = pad.held;
++		gCoop.stickX[i] = gCoop.stickY[i] = 0;
++	}
++}
++
++static TmnxPadSample coopSample(unsigned id, u32 held, u32 down)
++{
++	TmnxPadSample pad = tmnxPadRead(gCoop.party.member[id].seat);
++	if (id == 0) { pad.held = held; pad.down = down; }
++	pad = tmnxPadAfterPause(pad, &gCoop.suppress[id]);
++	gCoop.down[id] = pad.down;
++	return pad;
++}
++
++static void coopInputs(Player* lead, const PlayerInput* solo, u32 held, u32 down, float sx, float sy)
++{
++	if (!coopActive()) { playerSetInput(lead, solo); return; }
++	for (unsigned id = 0; id < gCoop.party.count; id++) {
++		TmnxPadSample pad = coopSample(id, held, down);
++		float x = sx, y = sy;
++		if (id) readStickPosition((circlePosition){ pad.dx, pad.dy }, &x, &y);
++		Player* p = coopPlayer(id);
++		gCoop.frameInput[id] = coopMapInput(pad, x, y, &gCoop.stickX[id], &gCoop.stickY[id]);
++		playerSetInput(p, &gCoop.frameInput[id]);
++	}
++}
++
++static void coopView(ScreenView* v, const Scene* scene, const StageCamera* cam, const Stage* st,
++                     const Player* solo, bool snap)
++{
++	if (!coopActive()) { viewUpdate(v, cam, st, solo, snap); return; }
++	const float centerX = cam->x + (CAMERA_FRAME_W - 400) * 0.5f;
++	const float centerY = cam->y + (CAMERA_FRAME_H - 240) * 0.5f;
++	float loX = cam->x, hiX = cam->x + CAMERA_FRAME_W - 400;
++	float loY = cam->y, hiY = cam->y + CAMERA_FRAME_H - 240;
++	for (int i = 0; i < scene->playerCount; i++) {
++		const Player* p = scene->players[i];
++		if (!p->c.obj.active || !playerShouldCameraTarget(p)) continue;
++		const Vec3 q = p->c.obj.pos;
++		loX = fmaxf(loX, q.x + VIEW_SIDE_ROOM - 400); hiX = fminf(hiX, q.x - VIEW_SIDE_ROOM);
++		loY = fmaxf(loY, q.y - shadowFloorHeight(&p->c) + VIEW_FEET_ROOM - 240);
++		hiY = fminf(hiY, q.y - q.z - VIEW_HEAD_ROOM);
++	}
++	/* If everybody fits, keep the 3DS crop centered within that interval.
++	 * Otherwise share the crop evenly, never move the authored camera. */
++	const float x = loX <= hiX ? fminf(fmaxf(centerX, loX), hiX) : (loX + hiX) * 0.5f;
++	const float y = loY <= hiY ? fminf(fmaxf(centerY, loY), hiY) : (loY + hiY) * 0.5f;
++	const float blend = snap ? 1.0f : 1.0f - expf(-VIEW_FOLLOW * FRAME_TIME);
++	v->slideX += (fminf(fmaxf(x, cam->x), cam->x + CAMERA_FRAME_W - 400) - cam->x - v->slideX) * blend;
++	v->slideY += (fminf(fmaxf(y, cam->y), cam->y + CAMERA_FRAME_H - 240) - cam->y - v->slideY) * blend;
++	v->x = roundf(fminf(fmaxf(cam->x + v->slideX, 0), fmaxf(st->hdr->playfieldW - 400.0f, 0)));
++	v->y = roundf(fminf(fmaxf(cam->y + v->slideY, 0), fmaxf(st->hdr->playfieldH - 240.0f, 0)));
++}
++
++static void coopHudStart(void)
++{
++	for (unsigned id = 0; id < gCoop.party.count; id++) {
++		if (id) hudPanelStart(gCoop.hud[id], coopPlayer(id));
++		hudSetLocalPlayer(gCoop.hud[id], id + 1);
++	}
++}
++
++static const float kCoopHudXY[TMNX_LOCAL_SEATS][2] = { {0,0}, {250,0}, {0,165}, {250,165} };
++
++static void coopHudTick(void)
++{
++	if (coopActive()) hudPartyOverlayTick(gCoop.hud[0], &gPlayer, FRAME_TIME);
++	for (unsigned id = 1; id < gCoop.party.count; id++) {
++		Hud* const h = gCoop.hud[id];
++		const u32 keys = gCoop.down[id];
++		hudButtonsPressed(h, !!(keys & KEY_A), !!(keys & KEY_X), !!(keys & KEY_L));
++		hudPanelTick(h, coopPlayer(id), kCoopHudXY[id][0], kCoopHudXY[id][1], FRAME_TIME);
++	}
++}
++
++static void coopHudDraw(void)
++{
++	for (unsigned id = 0; id < gCoop.party.count; id++) {
++		if (id) hudPanelDraw(gCoop.hud[id], 0, 0);
++		if (!tmnxPadRead(gCoop.party.member[id].seat).attached) {
++			const GameFont* const f = fontNamed("AverageJoe");
++			if (f) menuDrawTextAligned(f, "RECONNECT", kCoopHudXY[id][0] + 66, kCoopHudXY[id][1] + 58,
++			                           1, 0.8f, C2D_Color32(255, 224, 96, 255), C2D_Color32(0, 0, 0, 255));
++		}
++	}
++}
+diff --git a/xbox/compat/tmnx-coop-input.inl b/xbox/compat/tmnx-coop-input.inl
+new file mode 100644
+index 0000000..1a225bd
+--- /dev/null
++++ b/xbox/compat/tmnx-coop-input.inl
+@@ -0,0 +1,86 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Original game.c input math, shared by the real loop and Linux controls. */
++// Face buttons for the game's player actions.
++#define BUTTON_JUMP     KEY_B
++#define BUTTON_ATTACK   KEY_Y
++#define BUTTON_BACKFLIP KEY_A
++#define BUTTON_SPECIAL  KEY_X // (the pad's top face button, as in the game)
++#define BUTTON_TAUNT    KEY_L
++
++// The game reads the movement stick through FNA's circular dead zone, then counts each direction once
++// its axis passes 0.5 (the player input actions' dead zone); "just pressed" is an axis passing it this
++// frame. The Circle Pad stands in for the stick.
++#define STICK_RANGE 156.0f
++#define FNA_STICK_DEAD_ZONE (7849.0f / 32768.0f)
++#define STICK_ACTION_DEAD_ZONE 0.5f
++
++static float signf(float v) { return (float)((v > 0) - (v < 0)); }
++
++static void readStickPosition(circlePosition cp, float* x, float* y)
++{
++	float sx = cp.dx / STICK_RANGE, sy = cp.dy / STICK_RANGE;
++	float len = sqrtf(sx * sx + sy * sy);
++	if (len <= FNA_STICK_DEAD_ZONE) {
++		*x = *y = 0;
++		return;
++	}
++	float k = fminf((len - FNA_STICK_DEAD_ZONE) / (1 - FNA_STICK_DEAD_ZONE), 1) / len;
++	*x = sx * k;
++	*y = sy * k;
++}
++
++static void readStick(float* x, float* y)
++{
++	circlePosition cp;
++	hidCircleRead(&cp);
++	readStickPosition(cp, x, y);
++}
++
++// InputManagerBase.GetDirectionFromStick for one axis.
++static float stickAxis(float v, float old, bool justPressed)
++{
++	const float t = STICK_ACTION_DEAD_ZONE;
++	if (v < -t) {
++		if (!justPressed || signf(v) != (old > -t ? 0 : signf(old)))
++			return v;
++	} else if (v > t && (!justPressed || signf(v) != (old < t ? 0 : signf(old)))) {
++		return v;
++	}
++	return 0;
++}
++
++// A frame's input from its buttons (held, down) and circle pad (readStick's)
++static PlayerInput inputFrom(u32 held, u32 down, float sx, float sy, float* oldStickX, float* oldStickY)
++{
++	PlayerInput in = { 0 };
++	in.analogX = stickAxis(sx, *oldStickX, false);
++	in.analogY = stickAxis(sy, *oldStickY, false);
++	in.analogPressedX = stickAxis(sx, *oldStickX, true);
++	in.analogPressedY = stickAxis(sy, *oldStickY, true);
++	*oldStickX = sx;
++	*oldStickY = sy;
++	in.digitalX = ((held & KEY_DRIGHT) ? 1 : 0) - ((held & KEY_DLEFT) ? 1 : 0);
++	in.digitalY = ((held & KEY_DUP) ? 1 : 0) - ((held & KEY_DDOWN) ? 1 : 0);
++	in.digitalPressedX = ((down & KEY_DRIGHT) ? 1 : 0) - ((down & KEY_DLEFT) ? 1 : 0);
++	in.digitalPressedY = ((down & KEY_DUP) ? 1 : 0) - ((down & KEY_DDOWN) ? 1 : 0);
++	static const struct { u32 key; uint8_t button; } kButtons[] = {
++		{ BUTTON_JUMP, PLAYER_BUTTON_JUMP }, { BUTTON_ATTACK, PLAYER_BUTTON_ATTACK }, { BUTTON_BACKFLIP, PLAYER_BUTTON_BACKFLIP },
++		{ BUTTON_SPECIAL, PLAYER_BUTTON_SPECIAL }, { BUTTON_TAUNT, PLAYER_BUTTON_TAUNT },
++	};
++	for (size_t i = 0; i < sizeof(kButtons) / sizeof(kButtons[0]); i++) {
++		if (held & kButtons[i].key)
++			in.held |= kButtons[i].button;
++		if (down & kButtons[i].key)
++			in.pressed |= kButtons[i].button;
++	}
++	return in;
++}
++
++static PlayerInput coopMapInput(TmnxPadSample pad, float sx, float sy, float* oldX, float* oldY)
++{
++	PlayerInput in = inputFrom(pad.held, pad.down, sx, sy, oldX, oldY);
++	/* Pinned nxdk maps the original Xbox White button to left shoulder. */
++	if (pad.held & KEY_ZL) in.held |= PLAYER_BUTTON_CHEER_UP;
++	if (pad.down & KEY_ZL) in.pressed |= PLAYER_BUTTON_CHEER_UP;
++	return in;
++}
+diff --git a/xbox/compat/tmnx-coop-scene.inl b/xbox/compat/tmnx-coop-scene.inl
+new file mode 100644
+index 0000000..00ab183
+--- /dev/null
++++ b/xbox/compat/tmnx-coop-scene.inl
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Algorithms shared by the actual Xbox game loop and its host test. */
++
++static bool coopCameraTarget(const Scene* scene, float* x, float* y)
++{
++	float minX = 0, maxX = 0, minY = 0, maxY = 0;
++	bool any = false;
++	for (int i = 0; i < scene->playerCount; i++) {
++		const Player* p = scene->players[i];
++		if (!p->c.obj.active || !playerShouldCameraTarget(p)) continue;
++		const float px = p->c.obj.pos.x, py = p->c.obj.pos.y - p->c.floorHeight;
++		minX = any ? fminf(minX, px) : px; maxX = any ? fmaxf(maxX, px) : px;
++		minY = any ? fminf(minY, py) : py; maxY = any ? fmaxf(maxY, py) : py;
++		any = true;
++	}
++	*x = (minX + maxX) * 0.5f;
++	*y = (minY + maxY) * 0.5f;
++	return any;
++}
++
++static bool coopSceneWiped(const Scene* scene)
++{
++	if (!scene || !scene->playerCount || scene->localPlayerCount < 2 || scene->localPlayerCount > SCENE_MAX_PLAYERS)
++		return false;
++	for (unsigned id = 0; id < scene->localPlayerCount; id++) {
++		const Player* p = scene->localPlayers[id];
++		if (!p || p->lifeCount > 0 || (scenePlayerById(scene, (int)id) && !playerIsInStateKO(p))) return false;
++	}
++	return true;
++}
+diff --git a/xbox/include/tmnx-local-party.h b/xbox/include/tmnx-local-party.h
+new file mode 100644
+index 0000000..39b93e1
+--- /dev/null
++++ b/xbox/include/tmnx-local-party.h
+@@ -0,0 +1,35 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#ifndef TMNX_LOCAL_PARTY_H
++#define TMNX_LOCAL_PARTY_H
++#include "tmnx-pad-state.h"
++#include <string.h>
++
++typedef struct {
++	char animProject[24];
++	int palette;
++	unsigned seat;
++} TmnxLocalMember;
++
++/* Authored cast IDs are a contiguous P1-P4 roster. The controls bound to
++ * them are stable seats, which need not be contiguous. Nothing compacts or
++ * renumbers the roster after the session starts. */
++typedef struct {
++	unsigned count;
++	TmnxLocalMember member[TMNX_LOCAL_SEATS];
++} TmnxLocalParty;
++
++static inline bool tmnxPartyAppend(TmnxLocalParty* party, unsigned seat, const char* animProject, int palette)
++{
++	if (!animProject || !animProject[0] || strlen(animProject) >= sizeof(party->member[0].animProject) ||
++	    seat >= TMNX_LOCAL_SEATS || party->count >= TMNX_LOCAL_SEATS)
++		return false;
++	for (unsigned i = 0; i < party->count; i++)
++		if (party->member[i].seat == seat || !strcmp(party->member[i].animProject, animProject))
++			return false;
++	TmnxLocalMember* p = &party->member[party->count++];
++	strcpy(p->animProject, animProject);
++	p->palette = palette;
++	p->seat = seat;
++	return true;
++}
++#endif
+diff --git a/xbox/include/tmnx-pad-state.h b/xbox/include/tmnx-pad-state.h
+new file mode 100644
+index 0000000..0cf75d0
+--- /dev/null
++++ b/xbox/include/tmnx-pad-state.h
+@@ -0,0 +1,98 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#ifndef TMNX_PAD_STATE_H
++#define TMNX_PAD_STATE_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++enum { TMNX_LOCAL_SEATS = 4 };
++
++typedef struct {
++	uint32_t held, down;
++	int16_t dx, dy;
++	bool attached;
++} TmnxPadSample;
++
++typedef struct {
++	TmnxPadSample input;
++	int32_t instance;
++	unsigned port; /* 1..4 for a verified Xbox root port, 0 if unknown */
++	bool assigned, waitNeutral;
++} TmnxPadSeat;
++
++typedef struct { TmnxPadSeat seat[TMNX_LOCAL_SEATS]; } TmnxPadBank;
++
++/* An SDL device index may move on insert/remove. A live instance never
++ * moves, and an occupied Xbox root port keeps its seat across reconnects. */
++static inline int tmnxPadSeatFor(const TmnxPadBank* bank, int32_t instance, unsigned port)
++{
++	int fresh = -1, reserved = -1;
++	if (instance < 0 || port > TMNX_LOCAL_SEATS)
++		return -1;
++	for (int i = 0; i < TMNX_LOCAL_SEATS; ++i) {
++		const TmnxPadSeat* s = &bank->seat[i];
++		if (s->input.attached && s->instance == instance)
++			return -1;
++		if (port && s->assigned && s->port == port) {
++			if (s->input.attached)
++				return -1;
++			reserved = i;
++		}
++		if (!s->assigned && fresh < 0)
++			fresh = i;
++	}
++	return reserved >= 0 ? reserved : fresh;
++}
++
++static inline void tmnxPadAttach(TmnxPadBank* bank, unsigned i, int32_t instance, unsigned port)
++{
++	TmnxPadSeat* s = &bank->seat[i];
++	/* Preserve first-boot P1 edges. A replug at any seat, or an initial
++	 * attachment at P2-4, cannot submit an action from held controls. */
++	s->waitNeutral = s->assigned || i != 0;
++	s->assigned = true;
++	s->instance = instance;
++	s->port = port;
++	s->input = (TmnxPadSample){ .attached = true };
++}
++
++static inline void tmnxPadDetach(TmnxPadBank* bank, unsigned i)
++{
++	bank->seat[i].input = (TmnxPadSample){ 0 };
++}
++
++static inline void tmnxPadUpdate(TmnxPadBank* bank, unsigned i, uint32_t held, int dx, int dy)
++{
++	TmnxPadSeat* s = &bank->seat[i];
++	if (!s->input.attached)
++		return;
++	if (s->waitNeutral) {
++		if (!held && dx >= -46 && dx <= 46 && dy >= -46 && dy <= 46)
++			s->waitNeutral = false;
++		return;
++	}
++	s->input = (TmnxPadSample){ held, held & ~s->input.held, (int16_t)dx, (int16_t)dy, true };
++}
++
++/* Start a new prompt only outside a match. Unknown host-device identities
++ * are not safe to reassign to an active player's slot. */
++static inline void tmnxPadForgetDetachedHostSeats(TmnxPadBank* bank)
++{
++	for (unsigned i = 0; i < TMNX_LOCAL_SEATS; ++i)
++		if (bank->seat[i].assigned && !bank->seat[i].port && !bank->seat[i].input.attached)
++			bank->seat[i] = (TmnxPadSeat){ 0 };
++}
++
++static inline TmnxPadSample tmnxPadAfterPause(TmnxPadSample pad, uint32_t* suppress)
++{
++	*suppress &= pad.held; /* a release permanently ends that button's gate */
++	pad.held &= ~*suppress;
++	pad.down &= ~*suppress;
++	return pad;
++}
++
++/* Implemented by the platform. Scan once; every seat reads the same frame. */
++TmnxPadSample tmnxPadRead(unsigned seat);
++void tmnxPadLobbyOpen(void);
++
++#endif
+diff --git a/xbox/patches/local-coop.patch b/xbox/patches/local-coop.patch
+new file mode 100644
+index 0000000..63b199c
+--- /dev/null
++++ b/xbox/patches/local-coop.patch
+@@ -0,0 +1,887 @@
++--- a/source/scene.h
+++++ b/source/scene.h
++@@ -219,1 +219,4 @@
++-	int                 playerCount;
+++	int                 playerCount;
+++	/* Fixed authored IDs for a local party; the dense player list above is still the engine's tick order. */
+++	struct Player*      localPlayers[SCENE_MAX_PLAYERS];
+++	unsigned            localPlayerCount;
++@@ -474,1 +477,3 @@
++-void sceneAddSpawnPoint(Scene* s, int playerIndex, Vec3 pos);
+++void sceneAddSpawnPoint(Scene* s, int playerIndex, Vec3 pos);
+++struct Player* scenePlayerById(const Scene* s, int playerId);
+++bool scenePartySpawnPosition(const Scene* s, int playerId, bool authored, Vec3* out);
++--- a/source/scene.c
+++++ b/source/scene.c
++@@ -10,1 +10,2 @@
++-#include "pickup.h"
+++#include "pickup.h"
+++#include "player.h"
++@@ -233,1 +234,38 @@
++-// Scene2d.SpawnPlayers / SpawnPlayer (this port's one player)
+++/* A local actor can be allocated through playerInit before it enters the
+++ * scene. Only report it as a cast target once it has actually joined. */
+++struct Player* scenePlayerById(const Scene* s, int id)
+++{
+++	if (id < 0 || id >= SCENE_MAX_PLAYERS) return NULL;
+++	if (!s->localPlayerCount)
+++		return id == 0 && s->playerCount > 0 && s->players[0]->c.obj.active ? s->players[0] : NULL;
+++	if ((unsigned)id >= s->localPlayerCount || !s->localPlayers[id]) return NULL;
+++	for (int i = 0; i < s->playerCount; i++)
+++		if (s->players[i] == s->localPlayers[id] && s->players[i]->c.obj.active) return s->players[i];
+++	return NULL;
+++}
+++
+++bool scenePartySpawnPosition(const Scene* s, int id, bool authored, Vec3* out)
+++{
+++	if (id < 0 || (unsigned)id >= s->localPlayerCount) return false;
+++	const Rect zone = sceneScreenZone(s);
+++	for (int i = 0; i < s->spawnPointCount; i++) {
+++		const Vec3 p = s->spawnPoints[i];
+++		if (s->spawnPointIndex[i] == id && (authored || rectContainsPoint(zone, p.x, p.y))) {
+++			*out = p;
+++			return true;
+++		}
+++	}
+++	/* Some authored rooms only have a lead spawn. Use the original
+++	 * spawner's fallback point, or a live party member's established floor. */
+++	if (spawnPosition(s, id, authored, out)) return true;
+++	for (int i = 0; i < s->playerCount; i++) {
+++		const Player* p = s->players[i];
+++		if (p->c.obj.active && !charIsDead(&p->c) && rectContainsPoint(zone, p->c.obj.pos.x, p->c.obj.pos.y)) {
+++			*out = (Vec3){ p->c.obj.pos.x, p->c.obj.pos.y, p->c.floorHeight };
+++			return true;
+++		}
+++	}
+++	return false;
+++}
+++
+++// Scene2d.SpawnPlayers / SpawnPlayer
++@@ -236,3 +274,18 @@
++-static void spawnPlayers(Scene* s, bool atSpawnPoint)
++-{
++-	if (spawnerEnabled(s) && s->playerCount == 0 && s->spawnPlayer) {
+++static void spawnPlayers(Scene* s, bool atSpawnPoint)
+++{
+++	if (s->localPlayerCount > 1) {
+++		if (!spawnerEnabled(s)) return;
+++		if (s->spawnPlayer)
+++			for (unsigned id = 0; id < s->localPlayerCount && id < SCENE_MAX_PLAYERS; id++) {
+++				Vec3 pos;
+++				if (!s->localPlayers[id] || scenePlayerById(s, (int)id) ||
+++				    !scenePartySpawnPosition(s, (int)id, atSpawnPoint, &pos)) continue;
+++				if (s->spawnPlayer(s, (int)id, pos, false, s->spawnPlayerCtx)) {
+++					Player* added = scenePlayerById(s, (int)id);
+++					if (added) sceneBroadcast(s, NULL, MSG_PLAYER_SPAWNED, added);
+++				}
+++			}
+++		s->attemptedToSpawnPlayersOnce = true;
+++		return;
+++	}
+++	if (spawnerEnabled(s) && s->playerCount == 0 && s->spawnPlayer) {
++--- a/source/cutscene.c
+++++ b/source/cutscene.c
++@@ -228,7 +228,6 @@
++-// Player cast: PlayerCast.ResolvePlayer (this port has one player, PlayerID 0).
++-static void resolvePlayer(CutscenePlayer* cp, CutsceneCast* c)
++-{
++-	c->obj = NULL;
++-	if (c->data->playerId == 0 && cp->scene->playerCount > 0 && cp->scene->players[0]->c.obj.active)
++-		c->obj = &cp->scene->players[0]->c.obj;
++-}
+++// Player cast: PlayerCast.ResolvePlayer uses the authored PlayerID, not current tick order.
+++static void resolvePlayer(CutscenePlayer* cp, CutsceneCast* c)
+++{
+++	Player* p = scenePlayerById(cp->scene, c->data->playerId);
+++	c->obj = p ? &p->c.obj : NULL;
+++}
++@@ -536,8 +535,10 @@
++-		// SpawnPlayerCutsceneAction: a player not in the scene yet comes in there (this port's one player)
++-		if (cast && cast->data->kind == CS_CAST_PLAYER && cast->data->playerId == 0) {
++-			resolvePlayer(cp, cast);
++-			if (!cast->obj && s->spawnPlayer && s->spawnPlayer(s, 0, pos, true, s->spawnPlayerCtx)) {
++-				resolvePlayer(cp, cast);
++-				sceneBroadcast(s, NULL, MSG_PLAYER_SPAWNED, s->players[0]); // (Scene2d.SpawnPlayer)
++-			}
++-		}
+++		// SpawnPlayerCutsceneAction: only an assigned play slot may enter.
+++		if (cast && cast->data->kind == CS_CAST_PLAYER) {
+++			const int id = cast->data->playerId;
+++			resolvePlayer(cp, cast);
+++			if (!cast->obj && s->spawnPlayer && s->spawnPlayer(s, id, pos, true, s->spawnPlayerCtx)) {
+++				resolvePlayer(cp, cast);
+++				Player* added = playerOf(cast->obj);
+++				if (added) sceneBroadcast(s, NULL, MSG_PLAYER_SPAWNED, added);
+++			}
+++		}
++--- a/source/camblock.c
+++++ b/source/camblock.c
++@@ -24,2 +24,2 @@
++-	int n = s->playerCount;
++-	return n <= 1 ? 1 : n <= 3 ? 2 : 4;
+++	int n = s->localPlayerCount > 1 ? (int)s->localPlayerCount : s->playerCount;
+++	return n <= 1 ? 1 : n <= 3 ? 2 : 4;
++--- a/source/frontend.h
+++++ b/source/frontend.h
++@@ -11,1 +11,2 @@
++-#include "font.h"
+++#include "font.h"
+++#include <tmnx-local-party.h>
++@@ -25,1 +26,2 @@
++-	int  skipToLevel;     // ...the dimension skip's level (SurvivalInfo.SkipToLevel; 0 none)
+++	int  skipToLevel;     // ...the dimension skip's level (SurvivalInfo.SkipToLevel; 0 none)
+++	TmnxLocalParty localParty; // fixed local seats for this Story/Arcade session
++--- a/source/frontend.c
+++++ b/source/frontend.c
++@@ -345,1 +345,3 @@
++-	float  shiftX, shiftY;
+++	float  shiftX, shiftY;
+++	unsigned localPanels;
+++	int localRoot[TMNX_LOCAL_SEATS], localOk[TMNX_LOCAL_SEATS];
++@@ -725,2 +727,5 @@
++-		bool shifted = m->shiftRoot >= 0 && (i == m->shiftRoot || i == m->shiftOk || menuIsInside(&m->menu, i, m->shiftRoot));
++-		if (shifted) {
+++		bool shifted = m->shiftRoot >= 0 && (i == m->shiftRoot || i == m->shiftOk || menuIsInside(&m->menu, i, m->shiftRoot));
+++		for (unsigned p = 0; p < m->localPanels && !shifted; p++)
+++			shifted = i == m->localRoot[p] || i == m->localOk[p] ||
+++			          menuIsInside(&m->menu, i, m->localRoot[p]);
+++		if (shifted) {
++@@ -750,1 +755,2 @@
++-				float right = 116.5f - (float)(row + 3 - 28) / 4.0f;
+++				/* The first four panels in the authored six-slot strip. */
+++				float right = (m->localPanels ? 327.5f : 116.5f) - (float)(row + 3 - 28) / 4.0f;
++@@ -1593,1 +1599,20 @@
++-static bool gSelectSurvival; // (GameMode Survival: the panels' crystal power level)
+++static bool gSelectSurvival; // (GameMode Survival: the panels' crystal power level)
+++static Panel* gLocalSelectPanels;
+++
+++static bool panelCharacterFree(const Panel* p, int selected)
+++{
+++	for (unsigned i = 0; gLocalSelectPanels && i < TMNX_LOCAL_SEATS; i++)
+++		if (&gLocalSelectPanels[i] != p && gLocalSelectPanels[i].selected == selected)
+++			return false;
+++	return true;
+++}
+++
+++static int panelAvailable(const Panel* p, int start, int dir)
+++{
+++	int next = availableCharacter(start, dir);
+++	for (int i = 0; i < gCharCount; i++) {
+++		if (panelCharacterFree(p, next)) return next;
+++		next = availableCharacter(next, dir);
+++	}
+++	return p->current;
+++}
++@@ -1674,1 +1699,1 @@
++-			panelSetCurrent(m, p, availableCharacter(-1, 1));
+++			panelSetCurrent(m, p, panelAvailable(p, -1, 1));
++@@ -1738,1 +1763,1 @@
++-			panelSetCurrent(m, p, availableCharacter(p->current, -1));
+++			panelSetCurrent(m, p, panelAvailable(p, p->current, -1));
++@@ -1741,1 +1766,1 @@
++-			panelSetCurrent(m, p, availableCharacter(p->current, 1));
+++			panelSetCurrent(m, p, panelAvailable(p, p->current, 1));
++@@ -1743,3 +1768,7 @@
++-		} else if (down & KEY_A) {
++-			panelChangeState(m, p, PANEL_SELECT_PALETTE);
++-			p->selected = p->current; // (ConfirmCharacter(index, 1))
+++		} else if (down & KEY_A) {
+++			if (!panelCharacterFree(p, p->current)) {
+++				panelSetCurrent(m, p, panelAvailable(p, p->current, 1));
+++				break;
+++			}
+++			panelChangeState(m, p, PANEL_SELECT_PALETTE);
+++			p->selected = p->current; // (ConfirmCharacter(index, 1))
++@@ -1820,2 +1849,49 @@
++-// 1: started (out filled), 0: cancelled (back to the title), -1: the app is closing
++-static int runCharacterSelect(C3D_RenderTarget* top, FrontendChoice* out)
+++static void localPanelLeave(FeMenu* m, Panel* p)
+++{
+++	p->selected = -1;
+++	p->state = PANEL_PRESS_TO_JOIN;
+++	m->ctl[p->group].visible = false;
+++	m->ctl[p->ok].visible = false;
+++}
+++
+++/* Keep the original menu/animations and reveal its authored panels for
+++ * independent local Start/A joins. Slot 0 still owns menu entry and launch. */
+++static bool localPanelsUpdate(FeMenu* m, Panel* panels, bool enabled, bool* hasParty)
+++{
+++	bool ready = true, show = false;
+++	*hasParty = false;
+++	for (unsigned i = 1; i < TMNX_LOCAL_SEATS; i++) {
+++		Panel* p = &panels[i];
+++		const TmnxPadSample pad = tmnxPadRead(i);
+++		show |= pad.attached;
+++		if (!pad.attached) {
+++			if (enabled) localPanelLeave(m, p);
+++			m->ctl[p->pressToJoin].visible = false;
+++			continue;
+++		}
+++		m->ctl[p->pressToJoin].visible = p->state == PANEL_PRESS_TO_JOIN;
+++		if (enabled) {
+++			if (p->state == PANEL_PRESS_TO_JOIN) {
+++				if (pad.down & (KEY_START | KEY_A)) panelChangeState(m, p, PANEL_SELECT_CHARACTER);
+++			} else if (p->state == PANEL_SELECT_CHARACTER && (pad.down & KEY_B)) {
+++				localPanelLeave(m, p);
+++			} else {
+++				panelTick(m, p, pad.down, true);
+++			}
+++		}
+++		if (p->state != PANEL_PRESS_TO_JOIN) {
+++			*hasParty = true;
+++			ready &= p->state == PANEL_READY;
+++		}
+++	}
+++	m->localPanels = show ? TMNX_LOCAL_SEATS : 0;
+++	m->shiftRoot = show ? -1 : m->localRoot[0];
+++	m->shiftX = show ? 72.0f : 178.0f; // center the first four slots, or the first slot alone
+++	m->shiftY = show ? 6.0f : 27.0f;
+++	for (unsigned i = 1; i < TMNX_LOCAL_SEATS; i++)
+++		m->ctl[m->localRoot[i]].visible = show;
+++	return ready;
+++}
+++
+++// 1: started (out filled), 0: cancelled (back to the title), -1: the app is closing
+++static int runCharacterSelect(C3D_RenderTarget* top, FrontendChoice* out)
++@@ -1886,2 +1962,31 @@
++-	// (the player who pressed at the title: panel 0's, picking a character from its first one)
++-	p->current = 0;
+++	bool local = !gSelectSurvival;
+++	for (unsigned i = 0; i < TMNX_LOCAL_SEATS; i++) {
+++		char panel[16];
+++		snprintf(panel, sizeof(panel), "Panel%u", i);
+++		m->localRoot[i] = find(m, panel, -1);
+++		m->localOk[i] = panels[i].ok;
+++		local &= m->localRoot[i] >= 0 && panelValid(&panels[i]);
+++	}
+++	if (local) {
+++		tmnxPadLobbyOpen();
+++		gLocalSelectPanels = panels;
+++		/* Keep an existing Story roster when the lead changes heroes. */
+++		for (unsigned i = 1; i < out->localParty.count && i < TMNX_LOCAL_SEATS; i++) {
+++			const TmnxLocalMember* member = &out->localParty.member[i];
+++			if (!member->seat || member->seat >= TMNX_LOCAL_SEATS) continue;
+++			if (!tmnxPadRead(member->seat).attached) continue;
+++			Panel* q = &panels[member->seat];
+++			for (int k = 0; k < gCharCount; k++)
+++				if (!strcmp(gChars[k].animProject, member->animProject) && heroLock(&gChars[k]) != HERO_LOCKED) {
+++					panelChangeState(m, q, PANEL_SELECT_CHARACTER);
+++					panelSetCurrent(m, q, k);
+++					q->selected = k;
+++					q->currentPalette = member->palette;
+++					panelUpdatePalette(m, q);
+++					panelChangeState(m, q, PANEL_READY);
+++					break;
+++				}
+++		}
+++	}
+++	// (the player who pressed at the title: panel 0's, picking a character from its first one)
+++	p->current = 0;
++@@ -1970,2 +2075,4 @@
++-		bool inputEnabled = ticked && intro == INTRO_DONE && !gCtx.switching && !toDimensionSkip;
++-		if (inputEnabled && (down & KEY_A) && p->state == PANEL_READY) { // (everyone ready: Accept)
+++		bool inputEnabled = ticked && intro == INTRO_DONE && !gCtx.switching && !toDimensionSkip;
+++		bool hasParty = false;
+++		const bool ready = !local || localPanelsUpdate(m, panels, inputEnabled, &hasParty);
+++		if (inputEnabled && (down & (KEY_A | (hasParty ? KEY_START : 0))) && p->state == PANEL_READY && ready) {
++@@ -2010,5 +2117,11 @@
++-		out->palette = p->currentPalette;
++-	}
++-	gMenus[0] = NULL;
++-	menuClose(m);
++-	freeUnusedSets();
+++		out->palette = p->currentPalette;
+++		out->localParty = (TmnxLocalParty){0};
+++		if (local && tmnxPartyAppend(&out->localParty, 0, ch->animProject, p->currentPalette))
+++			for (unsigned i = 1; i < TMNX_LOCAL_SEATS; i++)
+++				if (panels[i].state == PANEL_READY)
+++					tmnxPartyAppend(&out->localParty, i, charAt(panels[i].selected)->animProject, panels[i].currentPalette);
+++	}
+++	gLocalSelectPanels = NULL;
+++	gMenus[0] = NULL;
+++	menuClose(m);
+++	freeUnusedSets();
++@@ -2220,3 +2333,4 @@
++-	if (!resume) {
++-		if (!toMenu)
++-			out->difficulty = 1;
+++	if (!resume) {
+++		out->localParty = (TmnxLocalParty){0};
+++		if (!toMenu)
+++			out->difficulty = 1;
++--- a/source/viewers.h
+++++ b/source/viewers.h
++@@ -3,1 +3,2 @@
++-#include <citro2d.h>
+++#include <citro2d.h>
+++#include <tmnx-local-party.h>
++@@ -28,1 +29,3 @@
++-bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story);
+++bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story);
+++bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+++                  const TmnxLocalParty* party);
++--- a/source/main.c
+++++ b/source/main.c
++@@ -99,1 +99,1 @@
++-		                 : !gameRun(top, choice.animProject, choice.palette, choice.difficulty, NULL))
+++		                 : !gameRunParty(top, choice.animProject, choice.palette, choice.difficulty, NULL, &choice.localParty))
++--- a/source/story.c
+++++ b/source/story.c
++@@ -45,1 +45,1 @@
++-		gameRun(top, choice->animProject, choice->palette, choice->difficulty, &gs);
+++		gameRunParty(top, choice->animProject, choice->palette, choice->difficulty, &gs, &choice->localParty);
++--- a/source/hud.h
+++++ b/source/hud.h
++@@ -74,1 +74,3 @@
++-void hudPanelDraw(Hud* h, float ox, float oy);
+++void hudPanelDraw(Hud* h, float ox, float oy);
+++void hudSetLocalPlayer(Hud* h, unsigned playerNumber);
+++void hudPartyOverlayTick(Hud* h, struct Player* pl, float dt);
++--- a/source/hud.c
+++++ b/source/hud.c
++@@ -168,2 +168,3 @@
++-struct Hud {
++-	HudEnv env;
+++struct Hud {
+++	HudEnv env;
+++	unsigned localPlayerNumber; // 0: original HUD; 1–4: authored player marker and Xbox revive prompt
++@@ -2146,4 +2147,3 @@
++-void hudPanelStart(Hud* h, Player* pl)
++-{
++-	hudStart(h, NULL, pl);
++-	if (!h || !h->ok)
+++static void hudPrepareCoopOverlay(Hud* h)
+++{
+++	if (!h || !h->ok)
++@@ -2164,4 +2164,17 @@
++-	h->reviveShown = false;
++-}
++-
++-void hudPanelSkipStatAnimations(Hud* h)
+++	h->reviveShown = false;
+++}
+++
+++void hudPanelStart(Hud* h, Player* pl)
+++{
+++	hudStart(h, NULL, pl);
+++	hudPrepareCoopOverlay(h);
+++}
+++
+++void hudSetLocalPlayer(Hud* h, unsigned playerNumber)
+++{
+++	if (!h || !h->ok || playerNumber < 1 || playerNumber > 4) return;
+++	h->localPlayerNumber = playerNumber;
+++	hudPrepareCoopOverlay(h);
+++}
+++
+++void hudPanelSkipStatAnimations(Hud* h)
++@@ -2177,2 +2190,8 @@
++-	panelTick(h, pl, x, y, dt);
++-	// (Player.Tick's: its revive bubble, reset as it shows, held while it's being revived; the 1-UP)
+++	panelTick(h, pl, x, y, dt);
+++	hudPartyOverlayTick(h, pl, dt);
+++}
+++
+++void hudPartyOverlayTick(Hud* h, Player* pl, float dt)
+++{
+++	if (!h || !h->ok || !pl) return;
+++	// (Player.Tick's: its revive bubble, reset as it shows, held while it's being revived; the 1-UP)
++@@ -2330,1 +2349,3 @@
++-			const char* anims[3] = { "Bubbleunderlay", "Bubbleframe", "Bubbleoverlayp1" };
+++			static const char* const marker[4] = { "Bubbleoverlayp1", "Bubbleoverlayp2", "Bubbleoverlayp3", "Bubbleoverlayp4" };
+++			const unsigned id = h->localPlayerNumber ? h->localPlayerNumber - 1 : 0;
+++			const char* anims[3] = { "Bubbleunderlay", "Bubbleframe", marker[id] };
++@@ -2411,1 +2432,4 @@
++-		drawButtonText(h, h->fonts[1], 5, gx + 16, gy + 16, 1, kWhite);
+++		if (h->localPlayerNumber && h->fonts[1])
+++			menuDrawTextAligned(h->fonts[1], "WHITE", gx + 16, gy + 12, 1, 0.7f, kWhite, kBlack);
+++		else
+++			drawButtonText(h, h->fonts[1], 5, gx + 16, gy + 16, 1, kWhite);
++--- a/source/game.c
+++++ b/source/game.c
++@@ -79,1 +79,4 @@
++-static int gPlayerPalette = DEFAULT_PALETTE;
+++static int gPlayerPalette = DEFAULT_PALETTE;
+++static int coopPalette(const Player* p);
+++static SaveHero* coopStoryHero(const Player* p);
+++static void coopKeepHeroes(void);
++@@ -147,13 +150,15 @@
++-		if (desc)
++-			hudPowerLevelUp(hud, p->pf->internalName, gPlayerPalette, desc, "");
++-		if (bonus == POWER_BONUS_SPECIAL_ATTACK_AIR)
++-			hudPowerLevelUp(hud, p->pf->internalName, gPlayerPalette, gSettings.powerLevelUpAir, gSettings.powerLevelUpAirDesc);
++-		else if (bonus == POWER_BONUS_SPECIAL_ATTACK_DODGE)
++-			hudPowerLevelUp(hud, p->pf->internalName, gPlayerPalette, gSettings.powerLevelUpDodge,
++-			                gSettings.powerLevelUpDodgeDesc);
++-		else if (bonus == POWER_BONUS_RADICAL_MODE)
++-			hudPowerLevelUp(hud, p->pf->internalName, gPlayerPalette, gSettings.powerLevelUpRadical,
++-			                gSettings.powerLevelUpRadicalDesc);
++-	}
++-	if (p->powerLevelUps > 0 && gStoryHero) {
++-		gStoryHero->powerLevel = p->powerLevel;
+++		const int row = coopPalette(p);
+++		if (desc)
+++			hudPowerLevelUp(hud, p->pf->internalName, row, desc, "");
+++		if (bonus == POWER_BONUS_SPECIAL_ATTACK_AIR)
+++			hudPowerLevelUp(hud, p->pf->internalName, row, gSettings.powerLevelUpAir, gSettings.powerLevelUpAirDesc);
+++		else if (bonus == POWER_BONUS_SPECIAL_ATTACK_DODGE)
+++			hudPowerLevelUp(hud, p->pf->internalName, row, gSettings.powerLevelUpDodge,
+++			                gSettings.powerLevelUpDodgeDesc);
+++		else if (bonus == POWER_BONUS_RADICAL_MODE)
+++			hudPowerLevelUp(hud, p->pf->internalName, row, gSettings.powerLevelUpRadical,
+++			                gSettings.powerLevelUpRadicalDesc);
+++	}
+++	SaveHero* hero = p->powerLevelUps > 0 ? coopStoryHero(p) : NULL;
+++	if (hero) {
+++		hero->powerLevel = p->powerLevel;
++@@ -200,2 +205,3 @@
++-	gStoryHero->powerLevel = p->powerLevel;
++-}
+++	gStoryHero->powerLevel = p->powerLevel;
+++	coopKeepHeroes();
+++}
++@@ -236,71 +242,2 @@
++-// Face buttons for the game's player actions.
++-#define BUTTON_JUMP     KEY_B
++-#define BUTTON_ATTACK   KEY_Y
++-#define BUTTON_BACKFLIP KEY_A
++-#define BUTTON_SPECIAL  KEY_X // (the pad's top face button, as in the game)
++-#define BUTTON_TAUNT    KEY_L
++-
++-// The game reads the movement stick through FNA's circular dead zone, then counts each direction once
++-// its axis passes 0.5 (the player input actions' dead zone); "just pressed" is an axis passing it this
++-// frame. The Circle Pad stands in for the stick.
++-#define STICK_RANGE 156.0f
++-#define FNA_STICK_DEAD_ZONE (7849.0f / 32768.0f)
++-#define STICK_ACTION_DEAD_ZONE 0.5f
++-
++-static float signf(float v) { return (float)((v > 0) - (v < 0)); }
++-
++-static void readStick(float* x, float* y)
++-{
++-	circlePosition cp;
++-	hidCircleRead(&cp);
++-	float sx = cp.dx / STICK_RANGE, sy = cp.dy / STICK_RANGE;
++-	float len = sqrtf(sx * sx + sy * sy);
++-	if (len <= FNA_STICK_DEAD_ZONE) {
++-		*x = *y = 0;
++-		return;
++-	}
++-	float k = fminf((len - FNA_STICK_DEAD_ZONE) / (1 - FNA_STICK_DEAD_ZONE), 1) / len;
++-	*x = sx * k;
++-	*y = sy * k;
++-}
++-
++-// InputManagerBase.GetDirectionFromStick for one axis.
++-static float stickAxis(float v, float old, bool justPressed)
++-{
++-	const float t = STICK_ACTION_DEAD_ZONE;
++-	if (v < -t) {
++-		if (!justPressed || signf(v) != (old > -t ? 0 : signf(old)))
++-			return v;
++-	} else if (v > t && (!justPressed || signf(v) != (old < t ? 0 : signf(old)))) {
++-		return v;
++-	}
++-	return 0;
++-}
++-
++-// A frame's input from its buttons (held, down) and circle pad (readStick's)
++-static PlayerInput inputFrom(u32 held, u32 down, float sx, float sy, float* oldStickX, float* oldStickY)
++-{
++-	PlayerInput in = { 0 };
++-	in.analogX = stickAxis(sx, *oldStickX, false);
++-	in.analogY = stickAxis(sy, *oldStickY, false);
++-	in.analogPressedX = stickAxis(sx, *oldStickX, true);
++-	in.analogPressedY = stickAxis(sy, *oldStickY, true);
++-	*oldStickX = sx;
++-	*oldStickY = sy;
++-	in.digitalX = ((held & KEY_DRIGHT) ? 1 : 0) - ((held & KEY_DLEFT) ? 1 : 0);
++-	in.digitalY = ((held & KEY_DUP) ? 1 : 0) - ((held & KEY_DDOWN) ? 1 : 0);
++-	in.digitalPressedX = ((down & KEY_DRIGHT) ? 1 : 0) - ((down & KEY_DLEFT) ? 1 : 0);
++-	in.digitalPressedY = ((down & KEY_DUP) ? 1 : 0) - ((down & KEY_DDOWN) ? 1 : 0);
++-	static const struct { u32 key; uint8_t button; } kButtons[] = {
++-		{ BUTTON_JUMP, PLAYER_BUTTON_JUMP }, { BUTTON_ATTACK, PLAYER_BUTTON_ATTACK }, { BUTTON_BACKFLIP, PLAYER_BUTTON_BACKFLIP },
++-		{ BUTTON_SPECIAL, PLAYER_BUTTON_SPECIAL }, { BUTTON_TAUNT, PLAYER_BUTTON_TAUNT },
++-	};
++-	for (size_t i = 0; i < sizeof(kButtons) / sizeof(kButtons[0]); i++) {
++-		if (held & kButtons[i].key)
++-			in.held |= kButtons[i].button;
++-		if (down & kButtons[i].key)
++-			in.pressed |= kButtons[i].button;
++-	}
++-	return in;
++-}
++-
+++#include <tmnx-coop-input.inl>
+++
++@@ -1879,2 +1816,3 @@
++-	preloadPlayerSheets(playerSet, gPlayerPalette);
++-	AnimSet* v = coop ? (AnimSet*)sheetSet(playerSet, gPlayerPalette) : NULL;
+++	const int row = coopPalette(pl);
+++	preloadPlayerSheets(playerSet, row);
+++	AnimSet* v = coop ? (AnimSet*)sheetSet(playerSet, row) : NULL;
++@@ -1900,1 +1838,1 @@
++-		preloadPlayerSheets(pl->underlay.set, gPlayerPalette);
+++		preloadPlayerSheets(pl->underlay.set, row);
++@@ -1902,1 +1840,1 @@
++-		preloadPlayerSheets(pl->vfxLayer.set, gPlayerPalette);
+++		preloadPlayerSheets(pl->vfxLayer.set, row);
++@@ -3450,3 +3388,4 @@
++-		case OBJ_PLAYER: {
++-			const Player* p = (const Player*)o;
++-			// Player.RenderSurvivalGameOver: survival's game over lightmote (its overlay animator, where the mote is, in
+++		case OBJ_PLAYER: {
+++			const Player* p = (const Player*)o;
+++			const int row = coopPalette(p);
+++			// Player.RenderSurvivalGameOver: survival's game over lightmote (its overlay animator, where the mote is, in
++@@ -3455,1 +3394,1 @@
++-				const AnimSet* ls = sheetSet(p->lightmote.set, gPlayerPalette);
+++				const AnimSet* ls = sheetSet(p->lightmote.set, row);
++@@ -3469,1 +3408,1 @@
++-				if (ok && p->vfxLayer.visible && (a->vfxSet = sheetSet(p->vfxLayer.set, gPlayerPalette))) {
+++				if (ok && p->vfxLayer.visible && (a->vfxSet = sheetSet(p->vfxLayer.set, row))) {
++@@ -3480,1 +3419,1 @@
++-			ok = characterActor(&p->c, gPlayerPalette, true, a);
+++			ok = characterActor(&p->c, row, true, a);
++@@ -3490,1 +3429,1 @@
++-			if (ok && p->underlayVisible && (a->underlaySet = sheetSet(p->underlay.set, gPlayerPalette))) {
+++			if (ok && p->underlayVisible && (a->underlaySet = sheetSet(p->underlay.set, row))) {
++@@ -3505,1 +3444,1 @@
++-			if (ok && p->vfxLayer.visible && (a->vfxSet = sheetSet(p->vfxLayer.set, gPlayerPalette))) {
+++			if (ok && p->vfxLayer.visible && (a->vfxSet = sheetSet(p->vfxLayer.set, row))) {
++@@ -4895,1 +4834,3 @@
++-static int gRoomsLoaded; // the rooms with their stage's data loaded and their scene set up
+++static int gRoomsLoaded; // the rooms with their stage's data loaded and their scene set up
+++
+++#include <tmnx-coop-game.inl>
++@@ -5024,4 +4965,5 @@
++-	(void)ctx;
++-	if (id != 0 || gPlayerIn)
++-		return false;
++-	sceneAdd(s, &gPlayer.c.obj);
+++	(void)ctx;
+++	if (coopActive()) return coopSpawn(s, id, pos, forced);
+++	if (id != 0 || gPlayerIn)
+++		return false;
+++	sceneAdd(s, &gPlayer.c.obj);
++@@ -5317,2 +5259,7 @@
++-	if (!gPlayerIn)
++-		cameraUpdateNoPlayer(cam); // (no one to follow yet: the camera holds)
+++	if (coopActive()) {
+++		float x, y;
+++		if (coopCameraTarget(scene, &x, &y)) cameraUpdate(cam, x, y, 0, FRAME_TIME);
+++		else if (!gCoop.inScene) cameraUpdateNoPlayer(cam);
+++		else cameraUpdateNoTarget(cam, FRAME_TIME);
+++	} else if (!gPlayerIn)
+++		cameraUpdateNoPlayer(cam); // (no one to follow yet: the camera holds)
++@@ -5352,3 +5299,4 @@
++-bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story)
++-{
++-	gStory = story != NULL;
+++bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+++                  const TmnxLocalParty* party)
+++{
+++	gStory = story != NULL;
++@@ -5419,1 +5367,3 @@
++-	bool toTitle = false; // (the game over or the credits: back to the title screen)
+++	const bool partyOk = coopSetup(party, &chars, character, hud, &hudEnv);
+++	bool toTitle = !partyOk; // (the game over or the credits: back to the title screen)
+++	if (!partyOk && story) story->ended = STORY_END_MAIN_MENU;
++@@ -5425,1 +5375,1 @@
++-	bool stageLoaded = false, loaded = false, overlay = false, needLoad = true, quit = false, hasLevel = false;
+++	bool stageLoaded = false, loaded = false, overlay = false, needLoad = true, quit = !partyOk, hasLevel = false;
++@@ -5535,2 +5485,5 @@
++-				const AnimSet* playerSet = dataSet(chr->animSet);
++-				const char* failed = NULL;
+++				const AnimSet* playerSet = dataSet(chr->animSet);
+++				const char* failed = NULL;
+++				bool partyAssets = true;
+++				for (unsigned id = 1; id < gCoop.party.count && partyAssets; id++)
+++					partyAssets = coopLoadVoice(chars.chars[gCoop.character[id]].animSet);
++@@ -5562,2 +5515,3 @@
++-					sceneInit(&gScenes[r], &gCams[r], &gMaps[r], &attacks);
++-					gScenes[r].difficulty = gDifficulty;
+++					sceneInit(&gScenes[r], &gCams[r], &gMaps[r], &attacks);
+++					if (coopActive()) coopBindScene(&gScenes[r], &chars); // before levelLoad's first wave reset
+++					gScenes[r].difficulty = gDifficulty;
++@@ -5583,2 +5537,2 @@
++-				} else if (!playerSet) {
++-					failed = chr->animSet;
+++				} else if (!playerSet || !partyAssets) {
+++					failed = playerSet ? "local party voice data or memory reserve" : chr->animSet;
++@@ -5615,9 +5569,18 @@
++-						gPlayerIn = !hasLevel || !levelIntroSpawnsPlayer(&gLevel);
++-						if (!gPlayerIn) {
++-							// The intro brings it in: out of the scene until then (it joined it last).
++-							scene->objectCount--;
++-							scene->playerCount--;
++-							if (!scene->started)
++-								scene->levelCount--;
++-							scene->spawnPlayer = gameSpawnPlayer;
++-						}
+++						const bool scriptedEnter = hasLevel && levelIntroSpawnsPlayer(&gLevel);
+++						gPlayerIn = !scriptedEnter;
+++						if (coopActive()) {
+++							gCoop.inScene = 0;
+++							for (unsigned id = 1; id < gCoop.party.count && partyAssets; id++)
+++								partyAssets = coopInitActor(id, scene, &chars, &attacks, NULL, true);
+++							gCoop.carry = false;
+++							gPlayerIn &= pl->lifeCount > 0;
+++							if (!gPlayerIn) coopDetach(scene, pl);
+++							scene->spawnPlayer = gameSpawnPlayer;
+++						} else if (!gPlayerIn) {
+++							// The original single-player intro brings it in.
+++							scene->objectCount--;
+++							scene->playerCount--;
+++							if (!scene->started)
+++								scene->levelCount--;
+++							scene->spawnPlayer = gameSpawnPlayer;
+++						}
++@@ -5642,4 +5605,17 @@
++-							cameraStart(cam, pl->c.obj.pos.x, pl->c.obj.pos.y, pl->c.floorHeight);
++-						}
++-						viewUpdate(&view, cam, st, gPlayerIn ? pl : NULL, true);
++-						preloadPlayer(&gLevel, scene, pl, playerSet, false);
+++							cameraStart(cam, pl->c.obj.pos.x, pl->c.obj.pos.y, pl->c.floorHeight);
+++							if (coopActive()) { playerLinkMessages(pl); gCoop.inScene |= 1u; }
+++						}
+++						if (coopActive() && !scriptedEnter && partyAssets) {
+++							for (unsigned id = 1; id < gCoop.party.count; id++) {
+++								Vec3 pos = pl->c.obj.pos;
+++								scenePartySpawnPosition(scene, (int)id, true, &pos);
+++								if (coopSpawn(scene, (int)id, pos, false))
+++									sceneBroadcast(scene, NULL, MSG_PLAYER_SPAWNED, coopPlayer(id));
+++							}
+++						}
+++						coopView(&view, scene, cam, st, gPlayerIn ? pl : NULL, true);
+++						preloadPlayer(&gLevel, scene, pl, playerSet, coopActive());
+++						if (coopActive() && partyAssets) {
+++							preloadFX(&gLevel, scene, gSettings.reviveFXPath);
+++							preloadFX(&gLevel, scene, gSettings.cheerUpFXPath);
+++						}
++@@ -5667,2 +5643,3 @@
++-						hudStart(hud, scene, pl);
++-						if (pl && pl->pf)
+++						hudStart(hud, scene, pl);
+++						if (coopActive() && partyAssets) coopHudStart();
+++						if (pl && pl->pf)
++@@ -5688,2 +5665,3 @@
++-						loaded = true;
++-						if (!titleCardBottomShown()) // (the bottom screen's picture stays)
+++						loaded = partyAssets;
+++						if (!partyAssets) failed = "local party assets or memory reserve";
+++						if (!titleCardBottomShown()) // (the bottom screen's picture stays)
++@@ -5701,1 +5679,2 @@
++-					titleCardOut(top, titleCardIn(top, card, switchFrame == 1));
+++					titleCardOut(top, titleCardIn(top, card, switchFrame == 1));
+++					card = NULL;
++@@ -5735,2 +5714,7 @@
++-					stageContextDoneLoading(scene); // (its music, and its fade-in)
++-					if (!titleCardBottomShown()) // (the bottom screen's picture stays)
+++					if (coopActive() && !coopReserve(0)) {
+++						loaded = false;
+++						failed = "local party's memory reserve after preload";
+++					} else {
+++						stageContextDoneLoading(scene); // (its music, and its fade-in)
+++					}
+++					if (!titleCardBottomShown()) // (the bottom screen's picture stays)
++@@ -5742,3 +5726,8 @@
++-				} else if (!loaded) {
++-					titleCardDestroy(card);
++-					printf("\x1b[31mFailed to load %s.\x1b[0m\n", failed ? failed : "the stage");
+++				} else if (!loaded) {
+++					titleCardDestroy(card);
+++					if (coopActive()) {
+++						playlogNote("local party refused: %s; returning without substituting a solo run", failed ? failed : "stage load failed");
+++						quit = toTitle = true;
+++						if (story) story->ended = STORY_END_MAIN_MENU;
+++					}
+++					printf("\x1b[31mFailed to load %s.\x1b[0m\n", failed ? failed : "the stage");
++@@ -5755,4 +5744,18 @@
++-		hidScanInput();
++-		u32 down = hidKeysDown();
++-#ifdef INPUT_RECORDER
++-		down = recLoopDown(down); // (a replay's: the player's START only, which stops it)
+++		hidScanInput();
+++		u32 down = hidKeysDown();
+++		if (coopActive() && !menu.open) {
+++			if (paused && gCoop.pauseOwner) {
+++				const TmnxPadSample owner = tmnxPadRead(gCoop.party.member[gCoop.pauseOwner].seat);
+++				if (owner.attached && !(down & KEY_START)) down = owner.down;
+++			} else if (!paused) {
+++				gCoop.pauseOwner = 0;
+++				if (!(down & KEY_START)) for (unsigned id = 1; id < gCoop.party.count; id++)
+++					if (tmnxPadRead(gCoop.party.member[id].seat).down & KEY_START) {
+++						gCoop.pauseOwner = id;
+++						down |= KEY_START;
+++						break;
+++					}
+++			}
+++		}
+++#ifdef INPUT_RECORDER
+++		down = recLoopDown(down); // (a replay's: the player's START only, which stops it)
++@@ -5912,4 +5915,5 @@
++-			if (r == PAUSE_RESUME) {
++-				pauseClose();
++-				paused = false;
++-			} else if (r == PAUSE_QUIT || r == PAUSE_MAP) {
+++			if (r == PAUSE_RESUME) {
+++				pauseClose();
+++				paused = false;
+++				if (coopActive()) coopNeutralAfterPause();
+++			} else if (r == PAUSE_QUIT || r == PAUSE_MAP) {
++@@ -6063,2 +6067,3 @@
++-					gArcadeInfo.lives = lives;
++-					needLoad = true;
+++					gArcadeInfo.lives = lives;
+++					coopArchiveArcade(lives);
+++					needLoad = true;
++@@ -6079,2 +6084,3 @@
++-				gArcadeInfo.lives = pl->lifeCount;
++-				gArcadeSaveAfterLoad = true; // (Stage.Uninit's save)
+++				gArcadeInfo.lives = pl->lifeCount;
+++				coopArchiveArcade(-1);
+++				gArcadeSaveAfterLoad = true; // (Stage.Uninit's save)
++@@ -6108,2 +6114,2 @@
++-			playerSetInput(pl, &in);
++-			u64 tickStart = svcGetSystemTick();
+++			coopInputs(pl, &in, simHeld, simDown, sx, sy);
+++			u64 tickStart = svcGetSystemTick();
++@@ -6164,3 +6170,11 @@
++-				PlayerCarry carry = playerSaveCarry(pl);
++-				if (gPlayerIn)
++-					sceneRemovePlayer(from, pl);
+++				PlayerCarry carry = playerSaveCarry(pl), partyCarry[TMNX_LOCAL_SEATS];
+++				if (coopActive()) {
+++					for (unsigned id = 0; id < gCoop.party.count; id++) {
+++						Player* p = coopPlayer(id);
+++						partyCarry[id] = playerSaveCarry(p);
+++						if (gCoop.inScene & (1u << id)) coopDetach(from, p);
+++					}
+++					gCoop.inScene = 0;
+++				} else if (gPlayerIn) {
+++					sceneRemovePlayer(from, pl);
+++				}
++@@ -6179,10 +6193,20 @@
++-				const TchrCharacter* chr = &chars.chars[character];
++-				playerInit(pl, chr, &chars.hdr->settings, dataSet(chr->animSet), &attacks, scene, NULL, NULL);
++-				const LvlPlayerClass* cls = levelPlayerClass(&gLevel, chr->name);
++-				if (cls)
++-					playerSetClass(pl, cls);
++-				playerApplyCarry(pl, &carry);
++-				scene->objectCount--;
++-				scene->playerCount--;
++-				if (!scene->started)
++-					scene->levelCount--;
+++				if (coopActive()) {
+++					bool ready = true;
+++					for (unsigned id = 0; id < gCoop.party.count && ready; id++)
+++						ready = coopInitActor(id, scene, &chars, &attacks, &partyCarry[id], false);
+++					if (!ready) {
+++						playlogNote("local party refused an incomplete room transition");
+++						quit = toTitle = true;
+++						if (story) story->ended = STORY_END_MAIN_MENU;
+++						continue;
+++					}
+++				} else {
+++					const TchrCharacter* chr = &chars.chars[character];
+++					playerInit(pl, chr, &chars.hdr->settings, dataSet(chr->animSet), &attacks, scene, NULL, NULL);
+++					const LvlPlayerClass* cls = levelPlayerClass(&gLevel, chr->name);
+++					if (cls) playerSetClass(pl, cls);
+++					playerApplyCarry(pl, &carry);
+++					scene->objectCount--;
+++					scene->playerCount--;
+++					if (!scene->started) scene->levelCount--;
+++				}
++@@ -6205,2 +6229,3 @@
++-				hudRoomChanged(hud);
++-				viewUpdate(&view, cam, st, gPlayerIn ? pl : NULL, true);
+++				hudRoomChanged(hud);
+++				if (coopActive()) coopHudStart();
+++				coopView(&view, scene, cam, st, gPlayerIn ? pl : NULL, true);
++@@ -6215,1 +6240,1 @@
++-			viewUpdate(&view, cam, st, gPlayerIn ? pl : NULL, false);
+++			coopView(&view, scene, cam, st, gPlayerIn ? pl : NULL, false);
++@@ -6227,3 +6252,1 @@
++-			if (!scene->frozeThisFrame && hudState == 0 && !gCalledGameOver && gPlayerIn &&
++-			    (pl->c.state == PLAYER_STATE_KO || pl->c.state == 63) &&
++-			    pl->lifeCount <= 0) {
+++			if (!scene->frozeThisFrame && hudState == 0 && !gCalledGameOver && coopWiped(pl)) {
++@@ -6245,2 +6268,4 @@
++-			if (gStory) // (message 34's popups)
++-				storyPowerLevelUps(pl, hud);
+++			if (gStory) { // (message 34's popups)
+++				storyPowerLevelUps(pl, hud);
+++				for (unsigned id = 1; id < gCoop.party.count; id++) storyPowerLevelUps(coopPlayer(id), hud);
+++			}
++@@ -6250,1 +6275,2 @@
++-				hudTick(hud, scene, pl, cam, hudState != 0, FRAME_TIME);
+++				hudTick(hud, scene, pl, cam, hudState != 0, FRAME_TIME);
+++				coopHudTick();
++@@ -6310,2 +6336,6 @@
++-			if (gPlayerIn)
++-				hudDrawOverlay(hud, scene, pl, drawX, drawY);
+++			if (coopActive()) {
+++				for (unsigned id = 0; id < gCoop.party.count; id++)
+++					if (gCoop.inScene & (1u << id)) hudDrawOverlay(gCoop.hud[id], scene, coopPlayer(id), drawX, drawY);
+++			} else if (gPlayerIn) {
+++				hudDrawOverlay(hud, scene, pl, drawX, drawY);
+++			}
++@@ -6314,2 +6344,5 @@
++-			if (gPlayerIn)
++-				drawRadicalModeHUD(pl, drawX, drawY, 0.9f);
+++			if (coopActive()) {
+++				for (int i = 0; i < scene->playerCount; i++) drawRadicalModeHUD(scene->players[i], drawX, drawY, 0.9f);
+++			} else if (gPlayerIn) {
+++				drawRadicalModeHUD(pl, drawX, drawY, 0.9f);
+++			}
++@@ -6322,4 +6355,8 @@
++-				hudDraw(hud, scene, pl);
++-				if (gPlayerIn)
++-					drawRadicalModeGroup(pl, drawX, drawY, 0.9f);
++-				hudDrawTop(hud);
+++				hudDraw(hud, scene, pl);
+++				if (coopActive()) {
+++					coopHudDraw();
+++					for (int i = 0; i < scene->playerCount; i++) drawRadicalModeGroup(scene->players[i], drawX, drawY, 0.9f);
+++				} else if (gPlayerIn) {
+++					drawRadicalModeGroup(pl, drawX, drawY, 0.9f);
+++				}
+++				hudDrawTop(hud);
++@@ -6478,2 +6515,3 @@
++-	completionFree(&completionHUD);
++-	hudDestroy(hud);
+++	completionFree(&completionHUD);
+++	coopDispose();
+++	hudDestroy(hud);
++@@ -6498,1 +6536,6 @@
++-// ---- How To Play (GameSettings.GameContextHowToPlay: its scene as the context, its HUD HowToPlay) ----
+++bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story)
+++{
+++	return gameRunParty(top, animProject, palette, difficulty, story, NULL);
+++}
+++
+++// ---- How To Play (GameSettings.GameContextHowToPlay: its scene as the context, its HUD HowToPlay) ----
++--- a/source/player.c
+++++ b/source/player.c
++@@ -7902,1 +7902,2 @@
++-		ch->localTimer = gSettings.koDurationSingle; // (KODurationMulti with another player standing)
+++		ch->localTimer = s->localPlayerCount > 1 && hasOtherPlayerToReviveMe(p) && gSettings.koDurationMulti > 0
+++		                   ? gSettings.koDurationMulti : gSettings.koDurationSingle;
++--- a/source/roomexit.c
+++++ b/source/roomexit.c
++@@ -40,3 +40,10 @@
++-	float delay0 = (float)randomDouble(&r);                           // (player 0's; the rest are other players')
++-	for (int i = 0; i < s->playerCount; i++)
++-		playerStartRoomExit(s->players[i], x->data, delay0);
+++	if (s->localPlayerCount > 1) {
+++		for (unsigned id = 0; id < s->localPlayerCount; id++) {
+++			const float delay = (float)randomDouble(&r);
+++			Player* p = scenePlayerById(s, (int)id);
+++			if (p) playerStartRoomExit(p, x->data, delay);
+++		}
+++	} else {
+++		const float delay0 = (float)randomDouble(&r);
+++		for (int i = 0; i < s->playerCount; i++) playerStartRoomExit(s->players[i], x->data, delay0);
+++	}
+diff --git a/xbox/tools/test-local-coop-input.c b/xbox/tools/test-local-coop-input.c
+new file mode 100644
+index 0000000..536a5a9
+--- /dev/null
++++ b/xbox/tools/test-local-coop-input.c
+@@ -0,0 +1,70 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include <assert.h>
++#include <stdio.h>
++#include "tmnx-local-party.h"
++
++int main(void)
++{
++	TmnxPadBank bank = {0};
++	const int32_t id[4] = {401, 215, 781, 399};
++	const unsigned port[4] = {1, 2, 3, 4};
++	const char* name[4] = {"Leonardo", "Donatello", "Michelangelo", "Raphael"};
++	TmnxLocalParty party = {0};
++	for (unsigned i = 0; i < 4; ++i) {
++		assert(tmnxPadSeatFor(&bank, id[i], port[i]) == (int)i);
++		tmnxPadAttach(&bank, i, id[i], port[i]);
++		assert(tmnxPadSeatFor(&bank, id[i], port[i]) == -1); /* repeat SDL add */
++		tmnxPadUpdate(&bank, i, 1u << i, 10*(int)i, 0);
++		assert(bank.seat[i].input.down == (i ? 0 : 1)); /* P1 legacy initial edge */
++		tmnxPadUpdate(&bank, i, 0, 0, 0);
++		assert(tmnxPartyAppend(&party, i, name[i], 1));
++	}
++	for (unsigned i = 0; i < 4; ++i) {
++		tmnxPadUpdate(&bank, i, 1u << (i+4), 50*(int)i, -9*(int)i);
++		assert(bank.seat[i].input.held == 1u << (i+4));
++		assert(bank.seat[i].input.down == 1u << (i+4));
++		assert(bank.seat[i].input.dx == 50*(int)i);
++	}
++	tmnxPadDetach(&bank, 1); /* P2 unplugs while P3/P4 keep distinct actions. */
++	assert(!bank.seat[1].input.attached && !bank.seat[1].input.held && !bank.seat[1].input.down);
++	assert(bank.seat[2].input.held == 64 && bank.seat[3].input.held == 128);
++	assert(tmnxPadSeatFor(&bank, id[3], 4) == -1);
++	assert(tmnxPadSeatFor(&bank, 1200, 2) == 1);
++	tmnxPadAttach(&bank, 1, 1200, 2);
++	tmnxPadUpdate(&bank, 1, 4096, -156, 12);
++	assert(!bank.seat[1].input.held && !bank.seat[1].input.down && !bank.seat[1].input.dx);
++	tmnxPadUpdate(&bank, 2, 64, 94, -3);
++	tmnxPadUpdate(&bank, 3, 256, 0, 155);
++	assert(bank.seat[2].input.down == 0 && bank.seat[3].input.down == 256);
++	tmnxPadUpdate(&bank, 1, 0, 0, 0);
++	tmnxPadUpdate(&bank, 1, 1024, 0, -135);
++	assert(bank.seat[1].input.down == 1024 && bank.seat[1].input.dy == -135);
++	for (unsigned i = 0; i < 4; ++i)
++		assert(party.member[i].seat == i && !strcmp(party.member[i].animProject, name[i]));
++	assert(party.count == 4);
++	/* Controller state changes while gameplay is paused. P2's attack and
++	 * P4's held action stay gated until an actual release in each seat. */
++	uint32_t gate2 = bank.seat[1].input.held, gate4 = bank.seat[3].input.held;
++	assert(!tmnxPadAfterPause(bank.seat[1].input, &gate2).held);
++	assert(!tmnxPadAfterPause(bank.seat[3].input, &gate4).down);
++	tmnxPadUpdate(&bank, 1, 0, 0, 0);
++	assert(!tmnxPadAfterPause(bank.seat[1].input, &gate2).held && gate2 == 0);
++	tmnxPadUpdate(&bank, 1, 1024, 0, 0);
++	assert(tmnxPadAfterPause(bank.seat[1].input, &gate2).down == 1024);
++	assert(!tmnxPadAfterPause(bank.seat[3].input, &gate4).held && gate4 == 256);
++	assert(party.member[1].seat == 1 && party.member[3].seat == 3);
++
++	TmnxLocalParty sparse = {0};
++	assert(tmnxPartyAppend(&sparse, 0, name[0], 1));
++	assert(!tmnxPartyAppend(&sparse, 2, name[0], 1));
++	assert(!tmnxPartyAppend(&sparse, 0, name[2], 1));
++	assert(tmnxPartyAppend(&sparse, 2, name[2], 1));
++	assert(sparse.count == 2 && sparse.member[1].seat == 2);
++	TmnxPadBank solo = {0}; /* matches old 'first controller', even if on port 4 */
++	assert(tmnxPadSeatFor(&solo, 88, 4) == 0);
++	tmnxPadAttach(&solo, 0, 88, 4);
++	tmnxPadUpdate(&solo, 0, 1, 156, -156);
++	assert(solo.seat[0].input.held == 1 && solo.seat[0].input.down == 1);
++	assert(solo.seat[0].input.dx == 156 && solo.seat[0].input.dy == -156);
++	puts("4 independent inputs; P2 unplug/rejoin, P3/P4 stable; paused-button release; sparse party; legacy P1");
++}
+diff --git a/xbox/tools/test-local-coop-scene.c b/xbox/tools/test-local-coop-scene.c
+new file mode 100644
+index 0000000..c713ced
+--- /dev/null
++++ b/xbox/tools/test-local-coop-scene.c
+@@ -0,0 +1,469 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Headless integration of the original engine with user-prepared E1 data.
++ * No bespoke enemy AI, gameplay loop, stages, assets, or hardware timings. */
++#include <3ds.h>
++#include <assert.h>
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "player.h"
++#include "camblock.h"
++#include "cutscene.h"
++#include "settings.h"
++#include "stage_format.h"
++#include "lz11.h"
++#include "tmnx-local-party.h"
++#include "tmnx-coop-input.inl"
++#ifndef COOP_SOLO_BASELINE
++#include "tmnx-coop-scene.inl"
++#endif
++
++typedef struct {
++	CollisionMap collision;
++	const float* path;
++	int pathCount;
++	float cameraX, cameraY;
++	uint8_t* stage;
++	uint8_t* level;
++	const LvlHeader* lh;
++	const LvlObject* objects;
++	const TchrHeader* ch;
++	AttackList attacks;
++	const char* root;
++	void* chars;
++	void* atk;
++	void* anm[4];
++	AnimSet set[4];
++	const TchrCharacter* heroes[4];
++} Data;
++
++typedef struct {
++	const Data* d;
++	Player pl[4];
++	PlayerInput input[4];
++	Vec3 spawnPos[4];
++	float oldX[4], oldY[4];
++	TmnxPadBank pads;
++	TmnxLocalParty party;
++	unsigned count, seen, spawns;
++	bool story;
++} Team;
++
++static void* readFile(const char* path, size_t* n)
++{
++	FILE* f = fopen(path, "rb");
++	if (!f) { perror(path); exit(2); }
++	assert(fseek(f, 0, SEEK_END) == 0);
++	long len = ftell(f);
++	assert(len > 0 && fseek(f, 0, SEEK_SET) == 0);
++	*n = (size_t)len;
++	void* raw = malloc(*n);
++	assert(raw && fread(raw, 1, *n, f) == *n);
++	fclose(f);
++	return raw;
++}
++
++static Data* loadData(const char* dir, const char* levelFile, const char* stageFile)
++{
++	Data* d = calloc(1, sizeof(*d)); assert(d);
++	d->root = dir;
++	char path[1024];
++	size_t n;
++	snprintf(path, sizeof(path), "%s/%s", dir, levelFile);
++	d->level = readFile(path, &n);
++	size_t header, length = lz11Size(d->level, n, &header);
++	if (length) {
++		uint8_t* decoded = malloc(length);
++		assert(decoded && lz11Decode(d->level + header, n - header, decoded, length));
++		free(d->level);
++		d->level = decoded;
++	}
++	d->lh = (const LvlHeader*)d->level;
++	assert(d->lh->magic == LVL_MAGIC && d->lh->version == LVL_VERSION);
++	d->objects = (const LvlObject*)(d->level + d->lh->objectsOffset);
++	snprintf(path, sizeof(path), "%s/%s", dir, stageFile);
++	d->stage = readFile(path, &n);
++	const TstgHeader* h = (const TstgHeader*)d->stage;
++	assert(h->magic == TSTG_MAGIC && h->version == TSTG_VERSION);
++	const uint8_t* p = d->stage + sizeof(*h) + tstgSheetTables(h) +
++	                   h->priorityCount * sizeof(TstgPriority) + h->animSetCount * 4;
++	p += h->imageCount * sizeof(TstgImage) + h->pieceCount * sizeof(TanmPiece);
++	p += h->spriteCount * sizeof(TstgSprite) + h->animCount * sizeof(TstgAnim);
++	const TstgObject* st = (const TstgObject*)p;
++	p += h->objectCount * sizeof(TstgObject);
++	p = physicsReadMap(&d->collision, h->hmWidth, h->hmHeight, h->hmTileSize, p);
++	d->path = (const float*)p; d->pathCount = (int)h->pathCount;
++	const char* strings = (const char*)(p + h->pathCount * 8u);
++	for (unsigned i = 0; i < h->objectCount; i++) if (!strcmp(strings + st[i].type, "BeatEmUpCamera")) {
++		d->cameraX = st[i].x; d->cameraY = st[i].y; break;
++	}
++	snprintf(path, sizeof(path), "%s/attacks.bin", dir);
++	d->atk = readFile(path, &n);
++	d->attacks = (AttackList){ (const AttackStats*)((const uint8_t*)d->atk + 12), (int)((uint32_t*)d->atk)[2] };
++	snprintf(path, sizeof(path), "%s/characters.bin", dir);
++	d->chars = readFile(path, &n); d->ch = d->chars;
++	assert(d->ch->magic == TCHR_MAGIC && d->ch->version == TCHR_VERSION);
++	const char* heroes[4] = { "Leonardo", "Donatello", "Michelangelo", "Raphael" };
++	for (unsigned i = 0; i < 4; i++) {
++		char key[32]; snprintf(key, sizeof(key), "/%s/", heroes[i]);
++		const TchrCharacter* c = (const TchrCharacter*)(d->ch + 1);
++		for (int k = 0; k < d->ch->count; k++) if (strstr(c[k].animSet, key)) d->heroes[i] = c + k;
++		assert(d->heroes[i]);
++		snprintf(path, sizeof(path), "%s/%s", dir, d->heroes[i]->animSet);
++		d->anm[i] = readFile(path, &n);
++		assert(animDataParse(&d->set[i], d->anm[i], n));
++	}
++	return d;
++}
++
++static void setClass(Player* p, const Data* d, unsigned i)
++{
++	const LvlPlayerClass* cls = (const LvlPlayerClass*)(d->level + d->lh->playerClassesOffset);
++	for (uint32_t k = 0; k < d->lh->playerClassCount; k++) if (!strcmp(cls[k].name, d->heroes[i]->name)) {
++		playerSetClass(p, cls + k);
++		return;
++	}
++	assert(!"expected an authored player class");
++}
++
++static bool addPlayer(Scene* s, int id, Vec3 pos, bool force, void* ctx)
++{
++	Team* t = ctx;
++	if (id < 0 || (unsigned)id >= t->count || (t->seen & (1u << id))) return false;
++	Player* p = &t->pl[id];
++	playerInit(p, t->d->heroes[id], &t->d->ch->settings, &t->d->set[id], &t->d->attacks, s, NULL, NULL);
++	setClass(p, t->d, (unsigned)id);
++	if (s->story) playerSetStoryProgress(p, 0, 0);
++	playerLinkMessages(p);
++	playerSpawn(p, pos.x, pos.y, pos.z, force);
++	t->spawnPos[id] = pos;
++	t->seen |= 1u << id; ++t->spawns;
++	return true;
++}
++
++static void setup(Scene* s, StageCamera* camera, Team* t, const Data* d, unsigned n, bool story)
++{
++	memset(t, 0, sizeof(*t)); t->d = d; t->count = n; t->story = story;
++	gSettings = *(const LvlSettings*)(d->level + d->lh->settingsOffset);
++	flashBuildSettingsAnims();
++	cameraInit(camera, d->path, d->pathCount, (float)(d->collision.width * d->collision.tileSize),
++	           (float)(d->collision.height * d->collision.tileSize), d->cameraX, d->cameraY);
++	sceneInit(s, camera, &d->collision, &d->attacks);
++	s->story = story;
++	s->spawnPlayer = addPlayer; s->spawnPlayerCtx = t;
++	for (uint32_t i = 0; i < d->lh->objectCount; i++) {
++		const LvlObject* o = &d->objects[i];
++		if (o->kind == LVL_OBJ_PLAYER_SPAWN)
++			sceneAddSpawnPoint(s, o->data, (Vec3){ o->pos[0], o->pos[1], o->pos[2] });
++	}
++	assert(s->spawnPointCount > 0);
++#ifndef COOP_SOLO_BASELINE
++	if (n > 1) {
++		s->localPlayerCount = n;
++		s->sessionCharacterCount = (int)n;
++		for (unsigned i = 0; i < n; i++) {
++			s->localPlayers[i] = &t->pl[i];
++			s->sessionCharacters[i] = d->heroes[i]->name;
++		}
++	}
++#endif
++	for (unsigned i = 0; i < n; i++) {
++		assert(tmnxPartyAppend(&t->party, i, d->heroes[i]->name, 1));
++		assert(tmnxPadSeatFor(&t->pads, 100 + (int)i, i + 1) == (int)i);
++		tmnxPadAttach(&t->pads, i, 100 + (int)i, i + 1);
++		tmnxPadUpdate(&t->pads, i, 0, 0, 0);
++	}
++	sceneReset(s);
++	assert(s->playerCount == (int)n && t->spawns == n);
++	sceneSpawnPlayers(s, true);
++	assert(s->playerCount == (int)n && t->spawns == n);
++	cameraStart(camera, t->pl[0].c.obj.pos.x, t->pl[0].c.obj.pos.y, t->pl[0].c.floorHeight);
++}
++
++static const float dt = 1.0f / 60.0f;
++static void feed(Scene* s, Team* t, const u32 keys[4])
++{
++	for (unsigned i = 0; i < t->count; i++) {
++		tmnxPadUpdate(&t->pads, i, keys[i], 0, 0);
++		const TmnxPadSample pad = t->pads.seat[t->party.member[i].seat].input;
++		t->input[i] = t->count > 1 ? coopMapInput(pad, 0, 0, &t->oldX[i], &t->oldY[i])
++		                            : inputFrom(pad.held, pad.down, 0, 0, &t->oldX[i], &t->oldY[i]);
++		playerSetInput(&t->pl[i], &t->input[i]);
++	}
++	sceneTick(s, dt);
++}
++
++static void solo(const Data* d, bool story)
++{
++	Scene* s = calloc(1, sizeof(*s)); Team* t = calloc(1, sizeof(*t)); StageCamera camera;
++	assert(s && t);
++	srand(401);
++	setup(s, &camera, t, d, 1, story);
++	for (unsigned k = 0; k < 110; k++) {
++		const u32 keys[4] = { (k >= 12 && k < 28 ? KEY_DRIGHT : 0) | (k == 37 ? KEY_Y : 0) |
++		                     (k == 68 ? KEY_B : 0) | (k > 80 && k < 93 ? KEY_DDOWN : 0) };
++		feed(s, t, keys);
++		const Player* p = &t->pl[0];
++		if (playerShouldCameraTarget(p)) cameraUpdate(&camera, p->c.obj.pos.x, p->c.obj.pos.y, p->c.floorHeight, dt);
++		printf("%u %d %u %a %a %a %a %a %d %d %u\n", k, story, p->c.state, (double)p->c.obj.pos.x,
++		       (double)p->c.obj.pos.y, (double)p->c.obj.pos.z, (double)camera.x, (double)camera.y,
++		       p->lifeCount, p->c.hp, p->c.anim.frame);
++	}
++	sceneFree(s); free(s); free(t);
++}
++
++#ifndef COOP_SOLO_BASELINE
++static void gamepadLifecycle(Scene* s, Team* t)
++{
++	const u32 none[4] = {0};
++	for (unsigned k = 0; k < 60; k++) feed(s, t, none);
++	const u32 keys[4] = { KEY_DRIGHT, KEY_DLEFT | KEY_Y, KEY_DUP | KEY_B, KEY_DDOWN | KEY_A };
++	feed(s, t, keys);
++	assert(t->pl[0].in->digitalX == 1 && !(t->pl[0].in->held & PLAYER_BUTTON_ATTACK));
++	assert(t->pl[1].in->digitalX == -1 && (t->pl[1].in->held & PLAYER_BUTTON_ATTACK));
++	assert(t->pl[2].in->digitalY == 1 && (t->pl[2].in->held & PLAYER_BUTTON_JUMP));
++	assert(t->pl[3].in->digitalY == -1 && (t->pl[3].in->held & PLAYER_BUTTON_BACKFLIP));
++	for (unsigned i = 0; i < 4; i++) assert(scenePlayerById(s, (int)i) == &t->pl[i]);
++	tmnxPadDetach(&t->pads, 1);
++	feed(s, t, keys);
++	assert(!t->pl[1].in->held && !t->pl[1].in->pressed && t->pl[1].in->digitalX == 0);
++	assert(t->pl[2].in->held == PLAYER_BUTTON_JUMP && t->pl[3].in->held == PLAYER_BUTTON_BACKFLIP);
++	assert(tmnxPadSeatFor(&t->pads, 451, 2) == 1);
++	tmnxPadAttach(&t->pads, 1, 451, 2);
++	feed(s, t, keys); /* a held attack survives physically but does not enter the game */
++	assert(!t->pl[1].in->held && !t->pl[1].in->pressed && t->pl[1].in->digitalX == 0);
++	feed(s, t, none);
++	feed(s, t, keys);
++	assert(t->pl[1].in->pressed & PLAYER_BUTTON_ATTACK);
++	for (unsigned i = 0; i < 4; i++) assert(scenePlayerById(s, (int)i) == &t->pl[i]);
++	float x, y;
++	assert(coopCameraTarget(s, &x, &y));
++	assert(isfinite(x) && isfinite(y));
++	printf("independent four real Players; disconnect holds P2's slot while P3/P4 continue; replug requires neutral\n");
++}
++
++static void reviveAtAuthoredSpawn(Scene* s, Team* t)
++{
++	for (unsigned i = 0; i < t->count; i++) {
++		Vec3 pos = s->spawnPoints[0];
++		pos.x += (float)(i * 8);
++		pos.z = (float)physicsHeightAt(s->map, pos.x, pos.y, NULL);
++		t->pl[i].c.hp = t->pl[i].c.maxHP;
++		playerSpawn(&t->pl[i], pos.x, pos.y, pos.z, true);
++	}
++	const u32 none[4] = {0};
++	for (unsigned k = 0; k < 90; k++) feed(s, t, none);
++	const int lives = t->pl[1].lifeCount;
++	assert(lives > 0);
++	charDie(&t->pl[1].c);
++	unsigned count = 0;
++	while (!playerIsInStateKO_BNO(&t->pl[1]) && count++ < 120) feed(s, t, none);
++	assert(playerIsInStateKO_BNO(&t->pl[1]));
++	assert(t->pl[1].lifeCount == lives && !coopSceneWiped(s));
++	const u32 revive[4] = { KEY_ZL, 0, 0, 0 };
++	for (unsigned k = 0; k < 360 && (t->pl[1].c.hp <= 0 || playerIsInStateKO(&t->pl[1])); k++)
++		feed(s, t, revive);
++	assert(t->pl[1].c.hp > 0 && !playerIsInStateKO(&t->pl[1]));
++	assert(t->pl[1].lifeCount == lives);
++	printf("White -> existing revive state -> original HP restore, no life lost\n");
++}
++
++static uint32_t authoredMask(const LvlCamBlock* data, const LvlWave* waves, int difficulty)
++{
++	uint32_t mask = 0;
++	for (int j = 0; j < data->waveCount; j++)
++		if (waves[j].availableDifficulty & difficulty) mask |= UINT32_C(1) << j;
++	return mask;
++}
++
++static void authoredWaves(const Data* d, bool story)
++{
++	const LvlCamBlock* block = (const LvlCamBlock*)(d->level + d->lh->camBlocksOffset);
++	const LvlWave* pool = (const LvlWave*)(d->level + d->lh->wavesOffset);
++	const LvlWave* end = (const LvlWave*)(d->level + d->lh->endBlocksOffset);
++	const LevelGroups groups = { (const LvlGroup*)(d->level + d->lh->groupsOffset),
++	                            (const int32_t*)(d->level + d->lh->groupMembersOffset), (int)d->lh->groupCount };
++	unsigned proofs = 0;
++	for (uint32_t i = 0; i < d->lh->objectCount; i++) {
++		const LvlObject* o = &d->objects[i];
++		if (o->kind != LVL_OBJ_CAMBLOCK) continue;
++		const LvlCamBlock* b = block + o->data;
++		if (b->introWave >= 0 || b->waveCount < 2 || b->waveCount > CAMBLOCK_MAX_WAVES || b->isManagedManually) continue;
++		const LvlWave* waves = pool + b->firstWave;
++		const uint32_t solo = authoredMask(b, waves, 1), four = authoredMask(b, waves, 4);
++		if (solo == four || !four || b->zone.w < CAMERA_FRAME_W - 48 || b->zone.h < CAMERA_FRAME_H - 48) continue;
++		for (unsigned n = 1; n <= 4; n++) {
++			// Real CamBlock and real wave table. This test isolates eligibility,
++			// so it doesn't instantiate the level's enemies, effects or score.
++			Scene* s = calloc(1, sizeof(*s)); StageCamera c = {0}; CamBlock test;
++			assert(s);
++			sceneInit(s, &c, &d->collision, &d->attacks);
++			if (n > 1) s->localPlayerCount = n; else s->playerCount = 1;
++			camBlockInit(&test, b, waves, end + b->firstEndBlock, &groups, o, s);
++			c.x = o->pos[0] + (float)b->zone.x + 0.5f * (b->zone.w - CAMERA_FRAME_W);
++			c.y = o->pos[1] + (float)b->zone.y + 0.5f * (b->zone.h - CAMERA_FRAME_H);
++			test.obj.vt->reset(&test.obj, s);
++			test.obj.vt->postReset(&test.obj, s);
++			test.obj.active = true;
++			camBlockTrigger(&test, s);
++			const int bit = n == 1 ? 1 : n <= 3 ? 2 : 4;
++			assert(test.difficulty == bit);
++			uint32_t played = 0;
++			for (int k = 0; k < b->waveCount + 8 && test.state != CAMBLOCK_DONE; k++) {
++				// This detached fixture has no live enemies, so exhaust extra
++				// time and observe the real gate's next-wave state transitions.
++				test.obj.vt->tick(&test.obj, s, 60.0f);
++				if (test.state == CAMBLOCK_ACTIVE && test.currentWaveIndex >= 0 &&
++				    test.currentWaveIndex < b->waveCount)
++					played |= UINT32_C(1) << test.currentWaveIndex;
++			}
++			assert(test.state == CAMBLOCK_DONE);
++			assert(played == authoredMask(b, waves, bit));
++			sceneFree(s); free(s);
++		}
++		printf("%s authored gate %s: 1P mask %08x, 2/3P %08x, 4P %08x\n",
++		       story ? "Story" : "Arcade", o->name, solo, authoredMask(b, waves, 2), four);
++		if (++proofs == 3) break;
++	}
++	assert(proofs >= 2);
++}
++
++static void authoredJoin(const Data* d, bool story)
++{
++	const CutsceneLibrary lib = {
++		(const LvlCutscene*)(d->level + d->lh->cutscenesOffset),
++		(const LvlCutsceneCast*)(d->level + d->lh->cutsceneCastsOffset),
++		(const LvlCutsceneAction*)(d->level + d->lh->cutsceneActionsOffset),
++		(const LvlCutsceneVO*)(d->level + d->lh->cutsceneVOsOffset)
++	};
++	const LvlCutscenePlayer* cp = (const LvlCutscenePlayer*)(d->level + d->lh->cutscenePlayersOffset);
++	const LvlObject* take = NULL;
++	const LvlCutscenePlayer* info = NULL;
++	Vec3 expected[4];
++	for (uint32_t o = 0; o < d->lh->objectCount && !take; o++) {
++		if (d->objects[o].kind != LVL_OBJ_CUTSCENE_PLAYER || !d->objects[o].startActive) continue;
++		const LvlCutscenePlayer* candidate = &cp[d->objects[o].data];
++		const LvlCutscene* sc = &lib.cutscenes[candidate->cutscene];
++		unsigned mask = 0;
++		for (int i = 0; i < sc->actionCount; i++) {
++			const LvlCutsceneAction* a = &lib.actions[sc->firstAction+i];
++			if (a->kind != CS_SPAWN_PLAYER || a->cast < 0 || a->cast >= sc->castCount) continue;
++			const LvlCutsceneCast* who = &lib.casts[sc->firstCast+a->cast];
++			if (who->kind != CS_CAST_PLAYER || who->playerId < 0 || who->playerId >= 4) continue;
++			mask |= 1u << who->playerId;
++			expected[who->playerId] = (Vec3){a->pos[0], a->pos[1], a->pos[2]};
++			if (a->targetCast >= 0 && a->targetCast < sc->castCount) {
++				const char* name = lib.casts[sc->firstCast+a->targetCast].objectName;
++				for (uint32_t k = 0; k < d->lh->objectCount; k++) if (!strcmp(name, d->objects[k].name)) {
++					const float* p = d->objects[k].pos;
++					expected[who->playerId] = (Vec3){p[0], p[1], p[2]};
++					break;
++				}
++			}
++		}
++		if (mask == 15) { take = &d->objects[o]; info = candidate; }
++	}
++	assert(take && info);
++
++	Scene* s = calloc(1, sizeof(*s)); Team* t = calloc(1, sizeof(*t)); StageCamera camera;
++	assert(s && t); setup(s, &camera, t, d, 4, story);
++	for (unsigned i = 0; i < 4; i++) {
++		Player* p = &t->pl[i]; sceneUnlinkAll(s, &p->c.obj); sceneRemovePlayer(s, p); sceneRemoveObject(s, &p->c.obj);
++	}
++	t->seen = t->spawns = 0;
++	s->spawnPointCount = 0; // prohibit ordinary spawn fallback, prove the authored cutscene only
++	const LvlCutscene* script = &lib.cutscenes[info->cutscene];
++	WaveProxy* markers = calloc((size_t)script->castCount, sizeof(*markers)); assert(markers);
++	for (int i = 0; i < script->castCount; i++) {
++		const LvlCutsceneCast* a = &lib.casts[script->firstCast+i];
++		if (a->kind != CS_CAST_GAMEOBJECT || sceneFindByName(s, a->objectName)) continue;
++		for (uint32_t k = 0; k < d->lh->objectCount; k++) if (!strcmp(a->objectName, d->objects[k].name)) {
++			waveProxyInit(&markers[i], &d->objects[k], false, s);
++			break;
++		}
++	}
++	CutscenePlayer intro;
++	cutscenePlayerInit(&intro, info, &lib, take, NULL, s);
++	cutscenePlayerResolve(&intro);
++	intro.proxy.obj.vt->reset(&intro.proxy.obj, s);
++	const u32 none[4] = {0};
++	for (unsigned k = 0; k < 1800 && t->seen != 15; k++) feed(s, t, none);
++	assert(t->seen == 15 && t->spawns == 4 && s->playerCount == 4);
++	for (int i = 0; i < 4; i++) {
++		assert(scenePlayerById(s, i) == &t->pl[i]);
++		assert(memcmp(&t->spawnPos[i], &expected[i], sizeof(Vec3)) == 0);
++	}
++	printf("%s original %s script spawned P1-P4 at exact authored entrances, no fallback\n", story ? "Story" : "Arcade", take->name);
++	cutscenePlayerFree(&intro); sceneFree(s); free(s); free(t); free(markers);
++}
++
++static void teamKO(Scene* s, Team* t)
++{
++	const u32 none[4] = {0};
++	for (unsigned k = 0; k < 90; k++) feed(s, t, none);
++	for (unsigned id = 0; id < 4; id++) t->pl[id].lifeCount = 1;
++	charDie(&t->pl[0].c);
++	for (unsigned k = 0; k < 90; k++) feed(s, t, none);
++	assert(!coopSceneWiped(s));
++	for (unsigned id = 1; id < 4; id++) charDie(&t->pl[id].c);
++	for (unsigned k = 0; k < 240 && !coopSceneWiped(s); k++) feed(s, t, none);
++	assert(coopSceneWiped(s));
++	for (unsigned id = 0; id < 4; id++) assert(t->pl[id].lifeCount == 0);
++	printf("P1 down does not end party; team game-over condition waits for all four exhausted actors\n");
++}
++
++static void four(const Data* d, bool story)
++{
++	Scene* s = calloc(1, sizeof(*s)); Team* t = calloc(1, sizeof(*t)); StageCamera c;
++	assert(s && t);
++	srand(401);
++	setup(s, &c, t, d, 4, story);
++	gamepadLifecycle(s, t);
++	reviveAtAuthoredSpawn(s, t);
++	PlayerCarry carries[4]; int score[4], health[4];
++	for (unsigned id = 0; id < 4; id++) {
++		Player* p = &t->pl[id];
++		p->score = 31 + (int)id * 17; // independent fixture values, not gameplay tuning
++		score[id] = p->score; health[id] = p->c.hp;
++		carries[id] = playerSaveCarry(p);
++		sceneUnlinkAll(s, &p->c.obj); sceneRemovePlayer(s, p); sceneRemoveObject(s, &p->c.obj);
++		assert(!scenePlayerById(s, (int)id));
++	}
++	assert(s->playerCount == 0);
++	sceneFree(s);
++	setup(s, &c, t, d, 4, story);
++	for (unsigned id = 0; id < 4; id++) {
++		Player* p = &t->pl[id];
++		playerApplyCarry(p, carries + id);
++		assert(p->score == score[id] && p->c.hp == health[id] && p->lifeCount == carries[id].lifeCount);
++		assert(scenePlayerById(s, (int)id) == p);
++	}
++	assert(!coopSceneWiped(s));
++	printf("%s room actor teardown/reinitialization preserves four independent scores, HP and lives\n", story ? "Story" : "Arcade");
++	teamKO(s, t);
++	sceneFree(s); free(s); free(t);
++	authoredWaves(d, story);
++	authoredJoin(d, story);
++}
++#endif
++
++int main(int argc, char** argv)
++{
++	if (argc != 3 || (strcmp(argv[2], "solo") && strcmp(argv[2], "party"))) {
++		fprintf(stderr, "usage: %s OWNED_DATA_DIR solo|party\n", argv[0]); return 2;
++	}
++	const char* stg = "stage/Stage/Stage_01/Level_01_complete.stg";
++	Data* arcade = loadData(argv[1], "level/Stage_01.lvl", stg);
++	Data* story = loadData(argv[1], "level/Stage_01_story.lvl", stg);
++	if (!strcmp(argv[2], "solo")) {
++		solo(arcade, false); solo(story, true);
++	} else {
++#ifndef COOP_SOLO_BASELINE
++		four(arcade, false); four(story, true);
++#else
++		return 2;
++#endif
++	}
++	return 0;
++}
+diff --git a/xbox/tools/test-local-coop.sh b/xbox/tools/test-local-coop.sh
+new file mode 100644
+index 0000000..52250fd
+--- /dev/null
++++ b/xbox/tools/test-local-coop.sh
+@@ -0,0 +1,34 @@
++#!/usr/bin/env bash
++# Headless original-engine checks. Does not touch save files, emulator or owned data.
++set -euo pipefail
++xbox=$(cd "$(dirname "$0")/.." && pwd)
++root=$(cd "$xbox/.." && pwd)
++assets=$(realpath -e "${1:?Give the already prepared, privately owned TMN3DS data directory}")
++out=$(realpath -m "${2:?Give a fresh build directory inside this private checkout}")
++case "$out" in "$root"/?*) ;; *) echo "Output must be inside $root" >&2; exit 2;; esac
++mkdir -p "$out"
++stage="${3:-$root/coop-build/stage}"
++grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"
++cc="${CC:-cc}"
++flags=(-O1 -std=c11 -Wall -Wextra -Werror=implicit-function-declaration -Wno-unused-function -Wno-unused-parameter -ffp-contract=off -include strings.h)
++units=(player physics camera animdata character combat combatring scene random enemy projectile breakable camblock
++       spawner tintedflash trigger fx particles cutscene pickup spawncoord hazard autoscroll vehicle statichazard
++       roomexit stageroom minigame exotic challenge howtoplay achievements survival lz11)
++"$cc" "${flags[@]}" -I"$xbox/include" "$xbox/tools/test-local-coop-input.c" -o "$out/input"
++"$out/input"
++build_case() {
++  local source=$1 binary=$2
++  shift 2
++  local files=()
++  for unit in "${units[@]}"; do files+=("$source/source/$unit.c"); done
++  "$cc" "${flags[@]}" "$@" -I"$xbox/include" -I"$xbox/compat" -I"$source/include" -I"$source/source" \
++    "$xbox/tools/test-local-coop-scene.c" "${files[@]}" -lm -o "$out/$binary"
++}
++build_case "$stage" party
++build_case "$root" original -DCOOP_SOLO_BASELINE
++"$out/original" "$assets" solo >"$out/original-solo.tsv"
++"$out/party" "$assets" solo >"$out/staged-solo.tsv"
++cmp "$out/original-solo.tsv" "$out/staged-solo.tsv"
++printf 'Byte-identical original vs staged solo gameplay-state traces: '
++wc -l <"$out/staged-solo.tsv"
++stdbuf -oL "$out/party" "$assets" party | tee "$out/party-evidence.txt"
