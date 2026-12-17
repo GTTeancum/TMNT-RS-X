@@ -1,0 +1,206 @@
+--- a/source/frontend.c
++++ b/source/frontend.c
+@@ -56,12 +56,15 @@
+ 
+ // ---- Loaded data: animation sets (each in a palette row), fonts, Frontend.txt ----
+ 
+-typedef struct {
++typedef struct FeSet {
+ 	char    path[96];
+ 	int     row;
+ 	AnimSet data, view;
+ 	bool    ok;
+ 	bool    pinned; // (preloaded: kept until the menus are done)
++	bool    previewReady;
++	struct FeSet* sheetOwner; // (a pinned preview's completed decode, in another palette row)
++	unsigned sheetViews;     // (the owner stays valid until its last view is gone)
+ } FeSet;
+ 
+ typedef struct {
+@@ -361,29 +364,60 @@
+ 
+ static FeMenu* gMenus[3]; // (the screen's, a popup's, the side mission menu's over the world map)
+ 
+-static void freeUnusedSets(void)
++static void freeSet(FeSet* set)
+ {
+-	for (int s = 0; s < MAX_SETS; s++) {
+-		// (the prompts' icons and the lists' cursor and stripes stay)
+-		if (!gSets[s].path[0] || gSets[s].pinned || !strcmp(gSets[s].path, "anim/Menu/Common/Icons/Icons.anm") ||
+-		    !strcmp(gSets[s].path, "anim/Menu/Common/Cursor/Cursor.anm") ||
+-		    !strcmp(gSets[s].path, "anim/Menu/Common/Stripes/Stripes.anm"))
+-			continue;
+-		bool used = false;
+-		for (int m = 0; m < 3 && !used; m++)
+-			for (int i = 0; gMenus[m] && i < gMenus[m]->count && !used; i++)
+-				used = gMenus[m]->ctl[i].set == s;
+-		if (used)
+-			continue;
+-		if (gSets[s].ok) {
+-			animFreeSheets(&gSets[s].view);
+-			animDataFree(&gSets[s].data);
+-		}
+-		memset(&gSets[s], 0, sizeof(gSets[s]));
++	if (set->ok) {
++		animFreeSheets(&set->view);
++		if (set->sheetOwner)
++			set->sheetOwner->sheetViews--;
++		else
++			animDataFree(&set->data);
+ 	}
++	memset(set, 0, sizeof(*set));
++}
++
++static bool setUnused(int s)
++{
++	// (the prompts' icons and the lists' cursor and stripes stay)
++	if (!gSets[s].path[0] || gSets[s].pinned || !strcmp(gSets[s].path, "anim/Menu/Common/Icons/Icons.anm") ||
++	    !strcmp(gSets[s].path, "anim/Menu/Common/Cursor/Cursor.anm") ||
++	    !strcmp(gSets[s].path, "anim/Menu/Common/Stripes/Stripes.anm"))
++		return false;
++	for (int m = 0; m < 3; m++)
++		for (int i = 0; gMenus[m] && i < gMenus[m]->count; i++)
++			if (gMenus[m]->ctl[i].set == s)
++				return false;
++	return true;
+ }
+ 
+-static int loadSet(const char* path, int row)
++static void freeUnusedSets(void)
++{
++	for (int s = 0; s < MAX_SETS; s++)
++		if (gSets[s].sheetOwner && setUnused(s))
++			freeSet(&gSets[s]);
++	for (int s = 0; s < MAX_SETS; s++)
++		if (!gSets[s].sheetOwner && !gSets[s].sheetViews && setUnused(s))
++			freeSet(&gSets[s]);
++}
++
++// Only share a preview that finished loading every sheet. A queued decode can still fail:
++// animLoadAllSheets sees the queued job as loaded, but the finished texture then has no data.
++static FeSet* readyPreviewOwner(int slot)
++{
++	if (slot < 0 || !gSets[slot].ok || !gSets[slot].pinned || gSets[slot].sheetOwner)
++		return NULL;
++	dataDecodeFinish(); // (during the black preload, not on an interactive palette change)
++	FeSet* set = &gSets[slot];
++	set->previewReady = false;
++	const C3D_Tex* tex = set->view.sheets;
++	for (int i = 0; i < set->data.hdr->sheetCount; i++)
++		if (set->view.sheetState[i] != 1 || !tex[i].data)
++			return NULL;
++	set->previewReady = true;
++	return set;
++}
++
++static int loadSetFrom(const char* path, int row, FeSet* owner)
+ {
+ 	for (int s = 0; s < MAX_SETS; s++)
+ 		if (gSets[s].path[0] && gSets[s].row == row && !strcmp(gSets[s].path, path))
+@@ -403,21 +437,35 @@
+ 	FeSet* e = &gSets[slot];
+ 	snprintf(e->path, sizeof(e->path), "%s", path);
+ 	e->row = row;
++	if (owner && owner->previewReady && owner->pinned && !strcmp(owner->path, path)) {
++		if (animLoadSheetsShared(&e->view, &owner->data, row, &owner->view)) {
++			e->data = owner->data;
++			e->sheetOwner = owner;
++			owner->sheetViews++;
++			e->ok = true;
++			return slot;
++		}
++	}
+ 	size_t size;
+ 	void* blob = dataReadFile(path, &size);
+-	e->ok = blob && animDataParse(&e->data, blob, size) && animLoadSheets(&e->view, &e->data, row);
++	if (blob && animDataParse(&e->data, blob, size)) {
++		e->ok = animLoadSheets(&e->view, &e->data, row);
++		if (!e->ok)
++			animDataFree(&e->data);
++	}
+ 	return e->ok ? slot : -1;
+ }
+ 
++static int loadSet(const char* path, int row) { return loadSetFrom(path, row, NULL); }
++
+ static void freeAllSets(void)
+ {
+-	for (int s = 0; s < MAX_SETS; s++) {
+-		if (gSets[s].ok) {
+-			animFreeSheets(&gSets[s].view);
+-			animDataFree(&gSets[s].data);
+-		}
+-		memset(&gSets[s], 0, sizeof(gSets[s]));
+-	}
++	for (int s = 0; s < MAX_SETS; s++)
++		if (gSets[s].sheetOwner)
++			freeSet(&gSets[s]);
++	for (int s = 0; s < MAX_SETS; s++)
++		if (gSets[s].path[0])
++			freeSet(&gSets[s]);
+ }
+ 
+ // AnimatedObjectControl.AnimationPath's setter (Animator.Init: the animation index kept, clamped, in the new set) in
+@@ -2158,17 +2206,42 @@
+ }
+ 
+ // A set and all its sheets now, kept until the menus are done
+-static void preloadSet(const char* path, int row)
++static void preloadSetFrom(const char* path, int row, FeSet* owner)
+ {
+-	if (!preloadAnswer())
+-		return;
+-	int s = loadSet(path, row);
++	int s = loadSetFrom(path, row, owner);
+ 	if (s < 0)
+ 		return;
+ 	animLoadAllSheets(&gSets[s].view);
+ 	gSets[s].pinned = true;
+ }
+ 
++static void preloadSet(const char* path, int row)
++{
++	if (preloadAnswer())
++		preloadSetFrom(path, row, NULL);
++}
++
++static void preloadCharacterPreview(const FeChar* ch)
++{
++	char path[96];
++	snprintf(path, sizeof(path), "anim/Menu/CharacterSelect/%s/%s.anm", ch->internalName, ch->internalName);
++	int s = loadSet(path, 1);
++	int rows = s >= 0 ? gSets[s].data.hdr->paletteRows : 0;
++	preloadSet(path, 1);
++	FeSet* owner = NULL;
++	bool ownerChecked = false;
++	for (int row = 2; row < rows; row++)
++		if (validPalette(ch, row)) {
++			if (!preloadAnswer())
++				break;
++			if (!ownerChecked) {
++				owner = readyPreviewOwner(s);
++				ownerChecked = true;
++			}
++			preloadSetFrom(path, row, owner);
++		}
++}
++
+ // Everything the menus show, loaded behind the black before the title (so nothing loads while they're on screen):
+ // the title's, the main menu's and the character select's sets with all their sheets, each character's portrait in
+ // each palette row it can be picked in, the lists' cursor and stripes, the prompts' icons, the fonts; then the story
+@@ -2196,14 +2269,7 @@
+ 	for (int i = 0; i < gCharCount; i++) {
+ 		if (!preloadAnswer())
+ 			return;
+-		char path[96];
+-		snprintf(path, sizeof(path), "anim/Menu/CharacterSelect/%s/%s.anm", gChars[i].internalName, gChars[i].internalName);
+-		int s = loadSet(path, 1);
+-		int rows = s >= 0 ? gSets[s].data.hdr->paletteRows : 0;
+-		preloadSet(path, 1);
+-		for (int row = 2; row < rows; row++)
+-			if (validPalette(&gChars[i], row))
+-				preloadSet(path, row);
++		preloadCharacterPreview(&gChars[i]);
+ 	}
+ 	preloadSet("anim/Menu/Common/Cursor/Cursor.anm", 1);
+ 	preloadSet("anim/Menu/Common/Stripes/Stripes.anm", 1);
