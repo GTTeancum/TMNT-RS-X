@@ -1,0 +1,252 @@
+--- a/xbox/Makefile
++++ b/xbox/Makefile
+@@ -1,10 +1,12 @@
+ SHELL := /bin/bash
+ PYTHON ?= python3
+ GAME_ROOT ?= $(abspath ..)
+-BUILD ?= $(abspath build)
++AUDIO_DIAGNOSTICS ?= 0
++AUDIO_QUEUE_DEPTH ?= 2
++BUILD ?= $(abspath $(if $(filter 3,$(AUDIO_QUEUE_DEPTH)),build-audio-queue3,$(if $(filter 1,$(AUDIO_DIAGNOSTICS)),build-audio-diag,build)))
+ .PHONY: all check stage sdk-libs
+ all: stage
+-	bash tools/build.sh "$(BUILD)" "$(GAME_ROOT)"
++	AUDIO_DIAGNOSTICS="$(AUDIO_DIAGNOSTICS)" AUDIO_QUEUE_DEPTH="$(AUDIO_QUEUE_DEPTH)" bash tools/build.sh "$(BUILD)" "$(GAME_ROOT)"
+ stage:
+ 	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" --stage "$(BUILD)/stage" $(if $(filter 1,$(LOCAL_COOP)),--local-coop)
+ check:
+--- a/xbox/tools/build.sh
++++ b/xbox/tools/build.sh
+@@ -20,12 +20,29 @@
+ obj="$build/obj"; stage="$build/stage"
+ python3 "$x/tools/stage-sdk-video.py" "$lib/hal/video.c" "$obj/hal_single_scanout.c"
+ python3 "$x/tools/stage-sdk-audio.py" "$lib/hal/audio.c" "$sdl/src/audio/xbox/SDL_xboxaudio.c" "$obj"
++case "${AUDIO_QUEUE_DEPTH:-2}:${AUDIO_BACKEND:-analog}" in
++  2:*|3:analog) ;;
++  *) echo 'AUDIO_QUEUE_DEPTH must be 2 or 3; 3 requires analog.' >&2; exit 2;;
++esac
+ case "${AUDIO_BACKEND:-analog}" in
+-  analog) python3 "$x/tools/patch-analog.py" "$obj";;
++  analog) python3 "$x/tools/patch-analog.py" "$obj" "$sdl/src/audio/xbox/SDL_xboxaudio.h" "${AUDIO_QUEUE_DEPTH:-2}";;
+   irq) ;;
+   *) echo 'AUDIO_BACKEND must be analog or irq' >&2; exit 2;;
+ esac
+ flags=(-std=gnu11 -ffunction-sections -fdata-sections -fno-fast-math -Wno-unused-command-line-argument -DTMNX_XBOX)
++audio_title=TMNT-RS-X
++case "${AUDIO_DIAGNOSTICS:-0}" in
++  0) ;;
++  1)
++    [[ "${AUDIO_BACKEND:-analog}" == analog ]] || { echo 'Audio diagnostics require the analog backend.' >&2; exit 2; }
++    flags+=(-DTMNX_AUDIO_DIAGNOSTICS)
++    audio_title='TMNT Audio Timing'
++    ;;
++  *) echo 'AUDIO_DIAGNOSTICS must be 0 or 1.' >&2; exit 2;;
++esac
++if [[ "${AUDIO_QUEUE_DEPTH:-2}" == 3 ]]; then
++  audio_title='TMNT Audio Queue 3'
++fi
+ coop_usb_include=()
+ if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
+   flags+=(-DTMNX_LOCAL_COOP)
+@@ -54,5 +71,5 @@
+ nxdk-cc "${flags[@]}" -O2 -DXBOX -I"$x/sound" -I"$sdl/include" -iquote "$sdl/src/audio/xbox" -c "$obj/sdl_xbox_audio_release.c" -o "$obj/sdl_xbox_audio_release.obj"
+ for k in memory runtime render textures ndsp_xbox hal_single_scanout hal_audio_release sdl_xbox_audio_release; do objects+=("$obj/$k.obj"); done
+ nxdk-link -include:_automount_d_drive -stack:524288 -map:"$build/main.map" -out:"$build/main.exe" "${objects[@]}" "${libs[@]}"
+-"$NXDK_DIR/tools/cxbe/cxbe" -OUT:"$build/disc/default.xbe" '-TITLE:TMNT-RS-X' "$build/main.exe"
++"$NXDK_DIR/tools/cxbe/cxbe" -OUT:"$build/disc/default.xbe" "-TITLE:$audio_title" "$build/main.exe"
+ echo "Built $build/disc/default.xbe (code only; no game data)."
+--- a/xbox/tools/patch-analog.py
++++ b/xbox/tools/patch-analog.py
+@@ -1,7 +1,7 @@
+ #!/usr/bin/env python3
+ """Compose a private selectable analogue poll backend after the regular release patch."""
+ from pathlib import Path
+-import sys
++import hashlib, sys
+ o=Path(sys.argv[1])
+ h=o/'hal_audio_release.c';s=o/'sdl_xbox_audio_release.c'
+ def swap(t,a,b):
+@@ -56,6 +56,14 @@
+ extern void tmnxAc97StartAnalog(void);
+ extern void tmnxAc97ReadAnalog(unsigned *civ_lvi_sr, unsigned *picb_piv_cr);
+ static int tmnxPublished = -1;
++#ifdef TMNX_AUDIO_DIAGNOSTICS
++static unsigned tmnxEndOfList, tmnxSubmitRejected;
++void tmnxAciTimingSnapshot(unsigned *end_of_list, unsigned *rejected)
++{
++    *end_of_list = __atomic_load_n(&tmnxEndOfList, __ATOMIC_RELAXED);
++    *rejected = __atomic_load_n(&tmnxSubmitRejected, __ATOMIC_RELAXED);
++}
++#endif
+ _Static_assert(BUFFER_COUNT == 2, "ownership model: two buffers");''')
+ start=t.index('static void\nxbox_audio_callback(')
+ stop=t.index('static void\nXBOXAUDIO_CloseDevice(',start)
+@@ -82,6 +90,32 @@
+         if (tmnxPublished >= 0 && tmnxAciOlderRetired((unsigned)tmnxPublished, sample0, sample1)) break;
+         SDL_Delay(1);
+     }'''+t[end:]
+-t=swap(t,'    XAudioProvideSamples(_this->hidden->buffers[_this->hidden->next_buffer], _this->spec.size, FALSE);','''    tmnxPublished = tmnxAc97SubmitAnalog(_this->hidden->buffers[_this->hidden->next_buffer], _this->spec.size);
++t=swap(t,'    XAudioProvideSamples(_this->hidden->buffers[_this->hidden->next_buffer], _this->spec.size, FALSE);','''#ifdef TMNX_AUDIO_DIAGNOSTICS
++    /* Read just before publication: catch exhaustion during waiting or mixing.
++       DCH plus CELV, zero PICB, matching CIV/LVI, and RUN distinguish drain
++       from deliberate shutdown. Exclude the first submission (startup). */
++    if (tmnxPublished >= 0) {
++        unsigned s0, s1;
++        tmnxAc97ReadAnalog(&s0, &s1);
++        if (tmnxAciEndOfList((unsigned)tmnxPublished, s0, s1))
++            __atomic_fetch_add(&tmnxEndOfList, 1, __ATOMIC_RELAXED);
++    }
++#endif
++    tmnxPublished = tmnxAc97SubmitAnalog(_this->hidden->buffers[_this->hidden->next_buffer], _this->spec.size);
++#ifdef TMNX_AUDIO_DIAGNOSTICS
++    if (tmnxPublished < 0) __atomic_fetch_add(&tmnxSubmitRejected, 1, __ATOMIC_RELAXED);
++#endif
+     if (tmnxPublished < 0) return; /* ownership is not returned on failure */''')
++if len(sys.argv) == 4 and sys.argv[3] == '3':
++    sdk_header = Path(sys.argv[2]).read_bytes()
++    assert hashlib.sha256(sdk_header).hexdigest() == '47a6df9c9312e9c470226cfd31b74bd7b090c4fdf95851e8eaf091e662210ef5'
++    header = swap(sdk_header.decode(), '#define BUFFER_COUNT 2', '#define BUFFER_COUNT 3')
++    (o/'tmnx_xboxaudio_3.h').write_text(header)
++    t = swap(t, '#include "SDL_xboxaudio.h"', '#include "tmnx_xboxaudio_3.h"')
++    t = swap(t, '_Static_assert(BUFFER_COUNT == 2, "ownership model: two buffers");',
++             '_Static_assert(BUFFER_COUNT == 3, "ownership model: exactly three buffers");')
++    t = swap(t, 'tmnxAc97SubmitAnalog(_this->hidden->buffers[i], _this->spec.size) != 0',
++             'tmnxAc97SubmitAnalog(_this->hidden->buffers[i], _this->spec.size) != i-1')
++    t = swap(t, 'tmnxAciOlderRetired((unsigned)tmnxPublished, sample0, sample1)',
++             'tmnxAciOldestOfThreeRetired((unsigned)tmnxPublished, sample0, sample1)')
+ s.write_text(t)
+--- a/xbox/sound/aci-ring.h
++++ b/xbox/sound/aci-ring.h
+@@ -19,4 +19,27 @@
+     return newest < 32u && running && last == newest && current == newest
+         && prefetched != retired;
+ }
++/* Optional three-period queue: next writable physical page belongs to
++ * descriptor newest-2. It cannot be current, upcoming, or prefetched.
++ * Constrain CIV to the still-active bounded suffix of those descriptors. */
++static inline bool tmnxAciOldestOfThreeRetired(unsigned newest, uint32_t civ_lvi_sr,
++                                               uint32_t picb_piv_cr)
++{
++    const unsigned old = (newest + 30u) & 31u;
++    const unsigned current = civ_lvi_sr & 31u;
++    const unsigned last = (civ_lvi_sr >> 8) & 31u;
++    const unsigned ahead = (current + 32u - old) & 31u;
++    const unsigned prefetched = (picb_piv_cr >> 16) & 31u;
++    return newest < 32u && ((picb_piv_cr >> 24) & 1u) &&
++        last == newest && ahead > 0 && ahead < 3 && prefetched != old;
++}
++#ifdef TMNX_AUDIO_DIAGNOSTICS
++static inline bool tmnxAciEndOfList(unsigned newest, uint32_t civ_lvi_sr,
++                                    uint32_t picb_piv_cr)
++{
++    return newest < 32u && (civ_lvi_sr & 31u) == newest &&
++        ((civ_lvi_sr >> 8) & 31u) == newest && ((civ_lvi_sr >> 16) & 3u) == 3u &&
++        (picb_piv_cr & 65535u) == 0 && ((picb_piv_cr >> 24) & 1u);
++}
++#endif
+ #endif
+--- a/xbox/sound/ndsp_xbox.c
++++ b/xbox/sound/ndsp_xbox.c
+@@ -220,12 +220,33 @@
+     if (used > stats.peak_voices) stats.peak_voices = used;
+ }
+ 
++#ifdef TMNX_AUDIO_DIAGNOSTICS
++static TmnxAudioCadence cadence;
++static uint64_t last_start;
++void tmnxAudioCadenceSnapshot(TmnxAudioCadence *out)
++{
++    audio_lock(); *out = cadence; cadence.max_gap_ticks = 0; audio_unlock();
++}
++#endif
++
+ #ifndef TMNX_NDSP_TEST
+ static void SDLCALL sdl_callback(void *userdata, Uint8 *bytes, int len)
+ {
+     (void)userdata;
+     if (!logical_live) { memset(bytes, 0, (size_t)len); return; }
+     uint64_t start = SDL_GetPerformanceCounter();
++#ifdef TMNX_AUDIO_DIAGNOSTICS
++    if (last_start) {
++        uint64_t gap = start - last_start;
++        if (gap > cadence.max_gap_ticks) cadence.max_gap_ticks = gap;
++        if (gap > stats.counter_hz * 27u / 1000u) ++cadence.late;
++    }
++    last_start = start;
++    if (!voice[0].paused && !voice[1].paused) {
++        if (!available(&voice[0]) && !available(&voice[1])) ++cadence.empty;
++        if (available(&voice[0]) != available(&voice[1])) ++cadence.half;
++    }
++#endif
+     render_stereo((int16_t *)bytes, (unsigned)len / 4u);
+     uint64_t elapsed = SDL_GetPerformanceCounter() - start;
+     if (elapsed > stats.max_callback_ticks) stats.max_callback_ticks = elapsed;
+@@ -292,6 +313,10 @@
+     if (logical_live) { audio_unlock(); return 0; }
+     for (unsigned c = 0; c < CHANNELS; c++) reset_voice(&voice[c]);
+     memset(&stats, 0, sizeof(stats));
++#ifdef TMNX_AUDIO_DIAGNOSTICS
++    memset(&cadence, 0, sizeof(cadence));
++    last_start = 0;
++#endif
+     master = GAIN_ONE;
+ #ifndef TMNX_NDSP_TEST
+     stats.callback_frames = endpoint_frames;
+--- a/xbox/sound/ndsp_xbox.h
++++ b/xbox/sound/ndsp_xbox.h
+@@ -13,3 +13,11 @@
+ void tmnxAudioSnapshot(TmnxAudioStats *stats);
+ 
+ void tmnxAudioPlatformShutdown(void);
++#ifdef TMNX_AUDIO_DIAGNOSTICS
++typedef struct {
++    uint64_t max_gap_ticks;
++    uint32_t late, empty, half;
++} TmnxAudioCadence;
++void tmnxAudioCadenceSnapshot(TmnxAudioCadence *out);
++void tmnxAciTimingSnapshot(unsigned *end_of_list, unsigned *rejected);
++#endif
+--- a/xbox/src/runtime.c
++++ b/xbox/src/runtime.c
+@@ -62,7 +62,7 @@
+ static SDL_GameController *ctl;static aptHookCookie *hook;static u32 buttons,pressed;
+ #endif
+ static circlePosition pad;static unsigned long frame;static char where[96]="boot";
+-#if defined(TMNX_XBOX) && defined(TMNX_COM_DIAGNOSTICS)
++#if defined(TMNX_XBOX) && (defined(TMNX_COM_DIAGNOSTICS) || defined(TMNX_AUDIO_DIAGNOSTICS))
+ static void ioout(uint16_t p,uint8_t v){__asm__ volatile("outb %0,%1"::"a"(v),"Nd"(p));}
+ static uint8_t ioin(uint16_t p){uint8_t v;__asm__ volatile("inb %1,%0":"=a"(v):"Nd"(p));return v;}
+ static void serialLog(const char *msg){
+@@ -337,7 +337,32 @@
+  /* The portable 3DS game ticks once per rendered vsync. No speedup, frameskip or dummy input. */
+  gspWaitForVBlank();
+ }
++#ifdef TMNX_AUDIO_DIAGNOSTICS
++static void audioReport(Uint64 now)
++{
++ static Uint64 last;
++ if (!last) { last=now; return; }
++ if (now-last < 2*freq) return;
++ last=now;
++ TmnxAudioStats a; TmnxAudioCadence c;
++ unsigned drained, rejects;
++ tmnxAudioSnapshot(&a); tmnxAudioCadenceSnapshot(&c);
++ tmnxAciTimingSnapshot(&drained,&rejects);
++ if (!a.counter_hz || !a.callbacks) return;
++ char line[210];
++ snprintf(line,sizeof(line),
++          "TMNX_AUDIO cb=%u bs=%u gap_us=%u render_peak_us=%u late=%u empty=%u half=%u clip=%u qrej=%u drain=%u dma_rej=%u\r\n",
++          a.callbacks,(unsigned)a.callback_frames,
++          (unsigned)(c.max_gap_ticks*1000000u/a.counter_hz),
++          (unsigned)(a.max_callback_ticks*1000000u/a.counter_hz),c.late,c.empty,c.half,
++          (unsigned)a.clipped_frames,a.rejected_buffers,drained,rejects);
++ serialLog(line);
++}
++#endif
+ void gspWaitForVBlank(void){clockInit();Uint64 now=SDL_GetPerformanceCounter();
++#ifdef TMNX_AUDIO_DIAGNOSTICS
++ audioReport(now);
++#endif
+  if(!paceStart||now-paceStart>freq*4){paceStart=now;paceTimes=0;}
+  Uint64 end=paceStart+(++paceTimes)*freq/60;
+  if(now>end+freq/8){paceStart=now;paceTimes=0;return;}
