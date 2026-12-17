@@ -1,0 +1,140 @@
+--- a/xbox/.gitignore
++++ b/xbox/.gitignore
+@@ -1,3 +1,4 @@
+ /build/
++/build-debug-world-map/
+ __pycache__/
+ *.pyc
+--- a/xbox/Makefile
++++ b/xbox/Makefile
+@@ -1,14 +1,15 @@
+ SHELL := /bin/bash
+ PYTHON ?= python3
+ GAME_ROOT ?= $(abspath ..)
+-BUILD ?= $(abspath build)
++DEBUG_WORLD_MAP ?= 0
++BUILD ?= $(abspath $(if $(filter 1,$(DEBUG_WORLD_MAP)),build-debug-world-map,build))
+ .PHONY: all check stage sdk-libs
+ all: stage
+-	bash tools/build.sh "$(BUILD)" "$(GAME_ROOT)"
++	DEBUG_WORLD_MAP="$(DEBUG_WORLD_MAP)" bash tools/build.sh "$(BUILD)" "$(GAME_ROOT)"
+ stage:
+-	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" --stage "$(BUILD)/stage" $(if $(filter 1,$(LOCAL_COOP)),--local-coop)
++	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" --stage "$(BUILD)/stage" $(if $(filter 1,$(LOCAL_COOP)),--local-coop) $(if $(filter 1,$(DEBUG_WORLD_MAP)),--debug-world-map)
+ check:
+-	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" $(if $(filter 1,$(LOCAL_COOP)),--local-coop)
++	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" $(if $(filter 1,$(LOCAL_COOP)),--local-coop) $(if $(filter 1,$(DEBUG_WORLD_MAP)),--debug-world-map)
+ 	bash tools/host-check.sh
+ 	$(PYTHON) tools/test-pack-xbox-data.py
+ 	$(PYTHON) tools/test-install-check.py
+--- a/xbox/tools/prepare.py
++++ b/xbox/tools/prepare.py
+@@ -34,7 +34,10 @@
+     p.add_argument("--root", type=Path, default=XBOX.parent, help="checkout containing source/ and include/")
+     p.add_argument("--stage", type=Path, help="output directory for patched sources (default: verify only)")
+     p.add_argument("--local-coop", action="store_true", help="apply the separate, opt-in Xbox local-play overlay")
++    p.add_argument("--debug-world-map", action="store_true", help="stage an isolated Story overworld diagnostic")
+     a=p.parse_args()
++    if a.local_coop and a.debug_world_map:
++        p.error("--debug-world-map requires the standard single-player build")
+     rows=source_files(a.root.resolve())
+     with tempfile.TemporaryDirectory(prefix="tmnt-engine-") as tmp:
+         stage=Path(tmp)
+@@ -44,6 +47,9 @@
+         if a.local_coop:
+             subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
+                             str(XBOX / "patches/local-coop.patch")],cwd=stage,check=True)
++        if a.debug_world_map:
++            subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
++                            str(XBOX / "patches/debug-world-map.patch")],cwd=stage,check=True)
+         sources=sorted(q for q in (stage / "source").glob("*.c") if q.name not in SKIP)
+         if len(sources)!=60: raise SystemExit(f"Expected 60 shared translation units; got {len(sources)}")
+         if a.stage:
+@@ -63,7 +69,8 @@
+                 q.parent.mkdir(parents=True,exist_ok=True)
+                 b=(stage/rel).read_bytes()
+                 if not q.is_file() or q.read_bytes()!=b: q.write_bytes(b)
+-            marker.write_text("TMNT-RS-X staged engine" + (" local co-op" if a.local_coop else "") + "\n")
++            profile = " local co-op" if a.local_coop else " debug world map" if a.debug_world_map else ""
++            marker.write_text("TMNT-RS-X staged engine" + profile + "\n")
+     print("Verified 171 original engine sources/headers, eight platform patches, and 60 shared C units." +
+           (" Local co-op overlay included." if a.local_coop else ""))
+ if __name__=="__main__": main()
+--- a/xbox/tools/build.sh
++++ b/xbox/tools/build.sh
+@@ -4,6 +4,12 @@
+ x=$(cd "$(dirname "$0")/.." && pwd)
+ build=$(realpath -e "${1:-$x/build}"); root=$(realpath -e "${2:-$x/..}")
+ test -f "$build/stage/.tmnt-xbox-stage"
++profile=$(<"$build/stage/.tmnt-xbox-stage")
++case "${DEBUG_WORLD_MAP:-0}:$profile" in
++  '1:TMNT-RS-X staged engine debug world map') map_debug=1;;
++  '0:TMNT-RS-X staged engine'|'0:TMNT-RS-X staged engine local co-op') map_debug=0;;
++  *) echo 'DEBUG_WORLD_MAP must be 0 or 1 and match the staged build profile.' >&2; exit 2;;
++esac
+ : "${NXDK_DIR:?Set NXDK_DIR to the pinned nxdk checkout; see xbox/README.md.}"
+ NXDK_DIR=$(cd "$NXDK_DIR" && pwd); export NXDK_DIR
+ pin=848bc0e9b4cfbc07905b95acd63d7a08f82f89dc
+@@ -33,12 +39,13 @@
+ fi
+ includes=(-I"$x/compat" -I"$x/include" -I"$stage/include" -I"$stage/source")
+ shared=("${flags[@]}" -O1 -D__3DS__ "${includes[@]}" -include "$x/compat/posix.h" -include "$x/compat/fs-wrap.h" -Werror=implicit-function-declaration)
+-# No playtest cheats, debug-room entrypoints, recorder overrides or scripted inputs.
++# Standard builds have no playtest cheats, debug-room entrypoints, recorder overrides or scripted inputs.
+ objects=(); skip='^(libctru_apt|crash|drawcall|pal)$'; n=0
+ for f in "$stage"/source/*.c; do
+   k=$(basename "$f" .c); [[ $k =~ $skip ]] && continue
+   entry=()
+   [[ $k != main ]] || entry=(-Dmain=tmnxGameMain)
++  if [[ $map_debug == 1 && ( $k == story || $k == save ) ]]; then entry+=(-DTMNX_DEBUG_WORLD_MAP); fi
+   nxdk-cc "${shared[@]}" "${entry[@]}" -c "$f" -o "$obj/$k.obj"; objects+=("$obj/$k.obj"); n=$((n+1))
+ done
+ [[ $n == 60 ]]
+@@ -54,5 +61,7 @@
+ nxdk-cc "${flags[@]}" -O2 -DXBOX -I"$x/sound" -I"$sdl/include" -iquote "$sdl/src/audio/xbox" -c "$obj/sdl_xbox_audio_release.c" -o "$obj/sdl_xbox_audio_release.obj"
+ for k in memory runtime render textures ndsp_xbox hal_single_scanout hal_audio_release sdl_xbox_audio_release; do objects+=("$obj/$k.obj"); done
+ nxdk-link -include:_automount_d_drive -stack:524288 -map:"$build/main.map" -out:"$build/main.exe" "${objects[@]}" "${libs[@]}"
+-"$NXDK_DIR/tools/cxbe/cxbe" -OUT:"$build/disc/default.xbe" '-TITLE:TMNT-RS-X' "$build/main.exe"
++title=TMNT-RS-X
++[[ $map_debug == 0 ]] || title='TMNT-RS-X Map Diagnostic'
++"$NXDK_DIR/tools/cxbe/cxbe" -OUT:"$build/disc/default.xbe" "-TITLE:$title" "$build/main.exe"
+ echo "Built $build/disc/default.xbe (code only; no game data)."
+--- /dev/null
++++ b/xbox/patches/debug-world-map.patch
+@@ -0,0 +1,36 @@
++--- a/source/story.c
+++++ b/source/story.c
++@@ -14,0 +15,8 @@
+++#ifdef TMNX_DEBUG_WORLD_MAP
+++	// Enter the real map with the chosen Story hero, but without a completed episode or stage launch.
+++	int stage = 1;
+++	endingDestroy(frontendTakeIntro());
+++	(void)worldMapRun(top, choice, 0, &stage);
+++	choice->exitGame = true;
+++	return false;
+++#else
++@@ -71,0 +80 @@
+++#endif
++--- a/source/save.c
+++++ b/source/save.c
++@@ -24,0 +25 @@
+++#ifndef TMNX_DEBUG_WORLD_MAP
++@@ -73,0 +75,2 @@
+++#endif
+++
++@@ -108,0 +112,4 @@
+++#ifdef TMNX_DEBUG_WORLD_MAP
+++	// Isolated diagnostic: don't read, recover, write, or replace a Story save.
+++	saveReset(&gSave);
+++#else
++@@ -114,0 +122 @@
+++#endif
++@@ -117,0 +126,5 @@
+++#ifdef TMNX_DEBUG_WORLD_MAP
+++bool saveWasWriting(void) { return false; }
+++void saveWriteLater(void) {}
+++bool saveWrite(void) { return false; }
+++#else
++@@ -216,0 +230,2 @@
+++#endif
+++
