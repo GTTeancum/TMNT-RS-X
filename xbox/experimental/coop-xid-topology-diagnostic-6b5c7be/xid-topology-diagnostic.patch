@@ -1,0 +1,282 @@
+diff --git a/xbox/src/runtime.c b/xbox/src/runtime.c
+--- a/xbox/src/runtime.c
++++ b/xbox/src/runtime.c
+@@ -1,4 +1,7 @@
+ /* Xbox platform services for the original TMN3DS main/frontend/game modules. */
++#if defined(TMNX_XID_TOPOLOGY_DIAGNOSTICS) && (!defined(TMNX_XBOX) || !defined(TMNX_LOCAL_COOP) || defined(TMNX_XEMU_XID_HUB))
++#error TMNX_XID_TOPOLOGY_DIAGNOSTICS requires the stock Xbox local co-op profile
++#endif
+ #include <3ds.h>
+ #include <SDL.h>
+ #include "../render/render.h"
+@@ -18,6 +21,9 @@
+ #include <usb/libusbohci_xbox/xid_driver.h>
+ #include <usb/libusbohci/inc/hub.h>
+ #include "tmnx-xid-root.h"
++#ifdef TMNX_XID_TOPOLOGY_DIAGNOSTICS
++#include "xid-topology-diag.h"
++#endif
+ #endif
+ #include "../render/presenter.h"
+ #ifdef TMNX_ADAPTIVE_SCANOUT
+@@ -124,6 +130,12 @@
+ void* linearAlloc(size_t size){if(!size||size>SIZE_MAX-31)return NULL;return aligned_alloc(32,(size+31)&~(size_t)31);}
+ void linearFree(void*p){free(p);}
+ #ifdef TMNX_LOCAL_COOP
++#ifdef TMNX_XID_TOPOLOGY_DIAGNOSTICS
++static TmnxDiagState xidTrace;
++#define XID_OUTCOME(...) tmnxDiagOutcome(&diag, __VA_ARGS__)
++#else
++#define XID_OUTCOME(...) ((void)0)
++#endif
+ static void closePad(unsigned seat)
+ {
+  if(pads[seat])SDL_GameControllerClose(pads[seat]);
+@@ -136,29 +148,44 @@
+  for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++)
+   if(pads[i]&&!SDL_GameControllerGetAttached(pads[i]))closePad(i);
+  const int count=SDL_NumJoysticks();
++#ifdef TMNX_XID_TOPOLOGY_DIAGNOSTICS
++ TmnxDiagBatch diag;
++ diag.seq=0;
++ if(xidTrace.emitted<DIAG_EPISODES)
++  tmnxDiagBegin(&xidTrace,&diag,usbh_xid_get_device_list(),
++      !!(XboxHardwareInfo.Flags & XBOX_HW_FLAG_INTERNAL_USB_HUB),count);
++#endif
+  for(int i=0;i<count;i++){
+-  if(!SDL_IsGameController(i))continue;
++  if(!SDL_IsGameController(i)){XID_OUTCOME(i,-1,DIAG_UNMAPPED,0,0);continue;}
+   const SDL_JoystickID id=SDL_JoystickGetDeviceInstanceID(i);
+   unsigned port=0;
+ #ifdef TMNX_XBOX
+-  if(id<0)continue;
++  if(id<0){XID_OUTCOME(i,id,DIAG_BAD_ID,0,0);continue;}
+   /* Pinned SDL calls XID Detect under this joystick lock. App services
+      never enumerate/reset USB. Copy only a verified root label during the
+      locked scan; SDL's GetDevicePlayerIndex can silently return an index. */
+   port=tmnxXidVerifiedRoot(usbh_xid_get_device_list(),(uint32_t)id,
+        !!(XboxHardwareInfo.Flags & XBOX_HW_FLAG_INTERNAL_USB_HUB));
+-  if(!port)continue;
++  if(!port){XID_OUTCOME(i,id,DIAG_ROOT_REJECT,0,0);continue;}
+ #endif
+   const int seat=tmnxPadSeatFor(&padBank,id,port);
+-  if(seat<0)continue;
++  if(seat<0){XID_OUTCOME(i,id,DIAG_SEAT_SKIP,port,0);continue;}
+   SDL_GameController *c=SDL_GameControllerOpen(i);
+-  if(!c)continue;
+-  if(SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c))!=id){SDL_GameControllerClose(c);continue;}
++  if(!c){XID_OUTCOME(i,id,DIAG_OPEN_FAILED,port,(unsigned)seat+1);continue;}
++  if(SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c))!=id){
++   XID_OUTCOME(i,id,DIAG_WRONG_OPENED_ID,port,(unsigned)seat+1);
++   SDL_GameControllerClose(c);continue;
++  }
+   pads[seat]=c;
+   tmnxPadAttach(&padBank,(unsigned)seat,id,port);
++  XID_OUTCOME(i,id,DIAG_ATTACHED,port,(unsigned)seat+1);
+  }
+  SDL_UnlockJoysticks();
+-}
++#ifdef TMNX_XID_TOPOLOGY_DIAGNOSTICS
++ tmnxDiagEmit(&diag,trace);
++#endif
++}
++#undef XID_OUTCOME
+ TmnxPadSample tmnxPadRead(unsigned seat)
+ {
+  return seat<TMNX_LOCAL_SEATS?padBank.seat[seat].input:(TmnxPadSample){0};
+diff --git a/xbox/src/xid-topology-diag.h b/xbox/src/xid-topology-diag.h
+new file mode 100644
+--- /dev/null
++++ b/xbox/src/xid-topology-diag.h
+@@ -0,0 +1,174 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#ifndef TMNX_XID_DIAGNOSTIC_H
++#define TMNX_XID_DIAGNOSTIC_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++/* Observer only. Call begin/route under the existing SDL joystick lock;
++ * emit afterward using copied scalars. No USB requests or saved pointers. */
++enum { DIAG_DEVICES=4, DIAG_HOPS=4, DIAG_EPISODES=12 };
++_Static_assert(CONFIG_XID_MAX_DEV == DIAG_DEVICES, "review the diagnostic XID bound");
++enum { DIAG_ROOT=1, DIAG_NO_LEAF, DIAG_NO_HUB, DIAG_CYCLE, DIAG_DEPTH };
++enum { DIAG_UNMAPPED=1, DIAG_BAD_ID, DIAG_ROOT_REJECT, DIAG_SEAT_SKIP,
++       DIAG_OPEN_FAILED, DIAG_WRONG_OPENED_ID, DIAG_ATTACHED };
++
++typedef struct {
++    uint16_t vid, pid, usb, rev;
++    uint8_t port, ports, klass, flags;
++} TmnxDiagHop; /* flags bit 0 device present, bit 1 valid device-descriptor header */
++typedef struct {
++    TmnxDiagHop hop[DIAG_HOPS];
++    xid_descriptor xid;
++    uint8_t nhops, end, xidBody;
++} TmnxDiagDevice;
++typedef struct { uint8_t status, root, seat, ordinal, matches; } TmnxDiagRoute;
++typedef struct {
++    uint32_t uid[DIAG_DEVICES]; /* transient equality tokens; never formatted */
++    TmnxDiagDevice dev[DIAG_DEVICES];
++    TmnxDiagRoute route[DIAG_DEVICES];
++    int sdlCount;
++    uint8_t seq, count, fresh, tail;
++    bool internal;
++} TmnxDiagBatch;
++typedef struct {
++    uint32_t previous[DIAG_DEVICES]; /* ephemeral; also wakes for rejected XIDs */
++    int previousSdl;
++    uint8_t count, emitted;
++} TmnxDiagState;
++_Static_assert(sizeof(TmnxDiagBatch)<=320 && sizeof(TmnxDiagState)<=32, "diagnostic storage cap");
++
++static void tmnxDiagCapturePath(TmnxDiagDevice* row, const xid_dev_t* x)
++{
++    *row=(TmnxDiagDevice){0};
++    row->xid.bLength=x->xid_desc.bLength;
++    row->xid.bDescriptorType=x->xid_desc.bDescriptorType;
++    /* Pinned USB allocations are zero-initialized, but xid_dev_t does not
++     * retain actual transfer length. Inspect only the advertised body. */
++    if (row->xid.bDescriptorType==0x42 && row->xid.bLength>=8 &&
++        row->xid.bLength<=sizeof(xid_descriptor)) {
++        const unsigned n=row->xid.bLength;
++        memcpy(&row->xid,&x->xid_desc,n>=16?16:8);
++        row->xidBody=n>=16?2:1;
++    }
++    const UDEV_T* walk=x->iface?x->iface->udev:NULL;
++    const HUB_DEV_T* via=NULL;
++    const UDEV_T* seen[DIAG_HOPS];
++    for (unsigned i=0;i<DIAG_HOPS;i++) {
++        TmnxDiagHop* hop=&row->hop[i];
++        hop->ports=via?via->bNbrPorts:0;
++        row->nhops++;
++        if (!walk) { row->end=via?DIAG_NO_HUB:DIAG_NO_LEAF; return; }
++        for (unsigned j=0;j<i;j++)
++            if (walk==seen[j]) { row->end=DIAG_CYCLE; return; }
++        seen[i]=walk;
++        hop->port=walk->port_num;
++        hop->flags=1;
++        const DESC_DEV_T* desc=&walk->descriptor;
++        if (desc->bLength==sizeof(*desc) && desc->bDescriptorType==USB_DT_DEVICE) {
++            hop->flags|=2;
++            hop->vid=desc->idVendor; hop->pid=desc->idProduct;
++            hop->usb=desc->bcdUSB; hop->rev=desc->bcdDevice; hop->klass=desc->bDeviceClass;
++        }
++        via=walk->parent;
++        if (!via) { row->end=DIAG_ROOT; return; }
++        if (i+1<DIAG_HOPS) walk=via->iface?via->iface->udev:NULL;
++    }
++    row->end=DIAG_DEPTH;
++}
++
++static void tmnxDiagBegin(TmnxDiagState* state, TmnxDiagBatch* batch,
++                          const xid_dev_t* x, bool internal, int sdlCount)
++{
++    batch->seq=0;
++    if (state->emitted>=DIAG_EPISODES) return;
++    /* Small identity-only comparison. Idle scans don't walk any USB path,
++     * format strings, log, fetch descriptors, or keep borrowed pointers. */
++    const xid_dev_t* node[DIAG_DEVICES];
++    unsigned n=0, used=0, fresh=0;
++    while (x && n<DIAG_DEVICES) {
++        unsigned i=0;
++        while (i<n && node[i]!=x) i++;
++        if (i<n) break; /* linked-list cycle */
++        node[n]=x;
++        batch->uid[n]=x->uid;
++        unsigned old=0;
++        while (old<state->count && ((used&(1u<<old)) || state->previous[old]!=x->uid)) old++;
++        if (old==state->count) fresh|=1u<<n;
++        else used|=1u<<old;
++        n++;
++        x=x->next;
++    }
++    /* Initial empty inventory is useful. Detach-only is silent, but updates
++     * this inventory so same-port reopen will produce another episode. */
++    const bool report=!state->emitted || fresh || sdlCount>state->previousSdl;
++    memcpy(state->previous,batch->uid,n*sizeof(batch->uid[0]));
++    state->count=(uint8_t)n;
++    state->previousSdl=sdlCount;
++    if (!report) return;
++    batch->seq=++state->emitted;
++    batch->count=(uint8_t)n;
++    batch->fresh=(uint8_t)fresh;
++    batch->tail=!!x; /* incomplete: over bound or repeated node */
++    batch->internal=internal;
++    batch->sdlCount=sdlCount;
++    memset(batch->route,0,sizeof(batch->route));
++    for (unsigned i=0;i<n;i++) tmnxDiagCapturePath(&batch->dev[i],node[i]);
++}
++
++static void tmnxDiagOutcome(TmnxDiagBatch* batch, unsigned index, int32_t id,
++                            unsigned status, unsigned root, unsigned seat)
++{
++    if (!batch->seq || index>=DIAG_DEVICES) return;
++    TmnxDiagRoute* r=&batch->route[index];
++    *r=(TmnxDiagRoute){ .status=(uint8_t)status, .root=(uint8_t)root, .seat=(uint8_t)seat };
++    if (id>=0)
++        for (unsigned i=0;i<batch->count;i++)
++            if (batch->uid[i]==(uint32_t)id) {r->matches++;r->ordinal=(uint8_t)(i+1);}
++    if (r->matches!=1) r->ordinal=0;
++}
++
++static void tmnxDiagEmit(const TmnxDiagBatch* batch, void (*emit)(const char*,const char*))
++{
++    if (!batch->seq) return;
++    char line[176];
++    const unsigned seq=batch->seq;
++    snprintf(line,sizeof line,"v=1 e=%u internal=%u xid=%u tail=%u sdl=%d last=%u",
++             seq,(unsigned)batch->internal,(unsigned)batch->count,(unsigned)batch->tail,
++             batch->sdlCount,(unsigned)(seq==DIAG_EPISODES));
++    emit("xid-scan",line);
++    for (unsigned i=0;i<batch->count;i++) {
++        const TmnxDiagDevice* d=&batch->dev[i];
++        const xid_descriptor* x=&d->xid;
++        snprintf(line,sizeof line,
++                 "e=%u x=%u new=%u body=%u xid=%02x/%02x/%04x/%02x/%02x/%02x/%02x alt=%04x/%04x/%04x/%04x",
++                 seq,i+1,(batch->fresh>>i)&1u,(unsigned)d->xidBody,(unsigned)x->bLength,
++                 (unsigned)x->bDescriptorType,(unsigned)x->bcdXid,(unsigned)x->bType,
++                 (unsigned)x->bSubType,(unsigned)x->bMaxInputReportSize,(unsigned)x->bMaxOutputReportSize,
++                 (unsigned)x->wAlternateProductIds[0],(unsigned)x->wAlternateProductIds[1],
++                 (unsigned)x->wAlternateProductIds[2],(unsigned)x->wAlternateProductIds[3]);
++        emit("xid-device",line);
++        int start=snprintf(line,sizeof line,"e=%u x=%u end=%u",seq,i+1,(unsigned)d->end);
++        if (start<0 || (size_t)start>=sizeof line) continue;
++        size_t at=(size_t)start;
++        for (unsigned j=0;j<d->nhops;j++) {
++            const TmnxDiagHop* p=&d->hop[j];
++            int len=snprintf(line+at,sizeof line-at," %u/%u/%u/%02x/%04x:%04x/%04x/%04x",
++                             (unsigned)p->flags,(unsigned)p->port,(unsigned)p->ports,(unsigned)p->klass,
++                             (unsigned)p->vid,(unsigned)p->pid,(unsigned)p->usb,(unsigned)p->rev);
++            if (len<0 || (size_t)len>=sizeof line-at) break;
++            at+=(size_t)len;
++        }
++        emit("xid-path",line);
++    }
++    for (int i=0;i<batch->sdlCount && i<DIAG_DEVICES;i++) {
++        const TmnxDiagRoute* r=&batch->route[i];
++        snprintf(line,sizeof line,"e=%u i=%d x=%u matches=%u status=%u root=%u seat=%u",seq,i,
++                 (unsigned)r->ordinal,(unsigned)r->matches,(unsigned)r->status,
++                 (unsigned)r->root,(unsigned)r->seat);
++        emit("xid-route",line);
++    }
++}
++#endif
+diff --git a/xbox/tools/build.sh b/xbox/tools/build.sh
+--- a/xbox/tools/build.sh
++++ b/xbox/tools/build.sh
+@@ -31,6 +31,13 @@
+   flags+=(-DTMNX_LOCAL_COOP)
+   coop_usb_include=(-I"$lib/usb/libusbohci/inc" -I"$lib/usb/libusbohci_xbox" '-DUSBH_USE_EXTERNAL_CONFIG="usbh_config_xbox.h"')
+ fi
++case "${XID_TOPOLOGY_DIAGNOSTICS:-0}" in
++  0) ;;
++  1)
++    [[ ${#coop_usb_include[@]} -gt 0 ]] || { echo 'XID_TOPOLOGY_DIAGNOSTICS=1 requires a LOCAL_COOP=1 stage.' >&2; exit 2; }
++    coop_usb_include+=(-DTMNX_XID_TOPOLOGY_DIAGNOSTICS) ;;
++  *) echo 'XID_TOPOLOGY_DIAGNOSTICS must be 0 or 1.' >&2; exit 2 ;;
++esac
+ includes=(-I"$x/compat" -I"$x/include" -I"$stage/include" -I"$stage/source")
+ shared=("${flags[@]}" -O1 -D__3DS__ "${includes[@]}" -include "$x/compat/posix.h" -include "$x/compat/fs-wrap.h" -Werror=implicit-function-declaration)
+ # No playtest cheats, debug-room entrypoints, recorder overrides or scripted inputs.
