@@ -33,8 +33,9 @@ int main(int argc, char **argv) {
                                 capture_output=True, text=True, check=False)
         assert (result.returncode, result.stdout.strip()) == (code, path), result
 
-    front, menu, character, world = [tmp / "TMN3DS" / name for name in (
-        "menu/Frontend.txt", "menu/MainMenu.mnu", "menu/CharacterSelect.mnu", "stage/WorldMap.stg")]
+    front, menu, character, world, waypoints, world_menu = [tmp / "TMN3DS" / name for name in (
+        "menu/Frontend.txt", "menu/MainMenu.mnu", "menu/CharacterSelect.mnu", "stage/WorldMap.stg",
+        "worldmap.txt", "menu/WorldMap.mnu")]
     check(1, "menu/Frontend.txt")
     front.parent.mkdir(parents=True)
     world.parent.mkdir()
@@ -53,5 +54,20 @@ int main(int argc, char **argv) {
     check(2, "stage/WorldMap.stg")
     # The upper two bytes are the sheet count, not part of the version.
     world.write_bytes(b"TSTG" + struct.pack("<HH", 5, 3) + bytes(56))
+    valid_waypoints = "W\tL\tStage01" + "\t-" * 13 + "\n"
+    waypoints.write_text(valid_waypoints)
+    world_menu.write_bytes(valid_menu)
+    check(0)
+    waypoints.unlink()
+    check(1, "worldmap.txt")
+    # A truncated record and another record's tabs cannot combine.
+    waypoints.write_text("W\tL\tStage01\n" + "T" + "\t-" * 20 + "\n")
+    check(2, "worldmap.txt")
+    waypoints.write_text(valid_waypoints.rstrip("\n"))
+    world_menu.unlink()
+    check(1, "menu/WorldMap.mnu")
+    world_menu.write_bytes(b"TMNU" + struct.pack("<I", 1) + bytes(251))
+    check(2, "menu/WorldMap.mnu")
+    world_menu.write_bytes(valid_menu)
     check(0)
 print("Install preflight: clean, missing, invalid, truncated/count, and version cases passed.")

@@ -6,12 +6,14 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { FRONTEND, MENU, WORLD };
+enum { FRONTEND, MENU, WORLD, WAYPOINTS };
 static const struct { const char *path; int kind; } required[] = {
     { "menu/Frontend.txt", FRONTEND },
     { "menu/MainMenu.mnu", MENU },
     { "menu/CharacterSelect.mnu", MENU },
-    { "stage/WorldMap.stg", WORLD }
+    { "stage/WorldMap.stg", WORLD },
+    { "worldmap.txt", WAYPOINTS },
+    { "menu/WorldMap.mnu", MENU }
 };
 
 static uint32_t le32(const unsigned char *p)
@@ -29,6 +31,26 @@ static bool checkFrontend(FILE *stream)
         characters |= !strncmp(line, "character\t", 10);
         if (strings && characters)
             return true;
+    }
+    return false;
+}
+
+/* The shared map loader requires at least one W record with 16 fields.
+ * This is only a structural check; the shared loader still owns the data. */
+static bool checkWaypoints(FILE *stream)
+{
+    int c = fgetc(stream);
+    while (c != EOF) {
+        bool waypoint = c == 'W' && (c = fgetc(stream)) == '\t';
+        unsigned tabs = waypoint ? 1 : 0;
+        while (c != EOF && c != '\n') {
+            c = fgetc(stream);
+            if (waypoint && c == '\t' && ++tabs == 15)
+                return true;
+        }
+        if (c == EOF)
+            break;
+        c = fgetc(stream);
     }
     return false;
 }
@@ -66,8 +88,10 @@ TmnxInstallResult tmnxCheckInstall(const char *root, const char **file)
         FILE *stream = fopen(path, "rb");
         if (!stream)
             return TMNX_INSTALL_UNREADABLE;
-        bool valid = required[i].kind == FRONTEND ? checkFrontend(stream)
-                                                  : checkBinary(stream, required[i].kind);
+        int kind = required[i].kind;
+        bool valid = kind == FRONTEND ? checkFrontend(stream)
+                   : kind == WAYPOINTS ? checkWaypoints(stream)
+                   : checkBinary(stream, kind);
         bool ioError = ferror(stream);
         if (fclose(stream) || ioError)
             return TMNX_INSTALL_UNREADABLE;

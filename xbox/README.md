@@ -58,11 +58,15 @@ Run the local executable build first to create `xbox/build/disc`. The packer pre
    ```
 
 A normal start enters the original opening/title flow. If a required menu or
-overworld file is missing, unreadable or has an invalid header, the launcher
+overworld file is missing, unreadable or fails its basic format check, the launcher
 names the first affected file and stops before loading or modifying saves.
 Correct the layout or rebuild the data from your PC copy, then relaunch.
-This check covers core menu and overworld metadata, not every texture, audio
-file or stage. It does not require optional DLC.
+The preflight checks for string and character records in `menu/Frontend.txt`,
+checks the `TMNU` header and control count in `menu/MainMenu.mnu`,
+`menu/CharacterSelect.mnu` and `menu/WorldMap.mnu`, and checks the stage header
+and version in `stage/WorldMap.stg`. It also checks that `worldmap.txt` at the
+data root contains a waypoint record with at least 16 tab-separated fields.
+It does not validate the whole map, linked assets, or optional DLC.
 
 The current developer build keeps Story progress in
 `E:\UDATA\544D4E01\story.sav`, separate from the read-only data folder. Keep
