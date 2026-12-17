@@ -1,0 +1,190 @@
+--- a/xbox/include/3ds.h
++++ b/xbox/include/3ds.h
+@@ -43,6 +43,7 @@
+ enum {NDSP_WBUF_FREE,NDSP_WBUF_QUEUED,NDSP_WBUF_PLAYING,NDSP_WBUF_DONE,NDSP_INTERP_POLYPHASE,NDSP_FORMAT_MONO_ADPCM,NDSP_OUTPUT_STEREO};
+ int ndspInit(void);void ndspExit(void),ndspSetOutputMode(int),ndspSetOutputCount(int),ndspSetMasterVol(float);
+ void ndspChnReset(int),ndspChnSetInterp(int,int),ndspChnSetRate(int,float),ndspChnSetFormat(int,int),ndspChnSetAdpcmCoefs(int,const u16*),ndspChnSetMix(int,const float*),ndspChnWaveBufAdd(int,ndspWaveBuf*),ndspChnWaveBufClear(int),ndspChnSetPaused(int,bool);bool ndspChnIsPlaying(int);
++bool tmnxAudioQueueSfxPair(int,ndspWaveBuf*,int,ndspWaveBuf*);
+ #define __dmb() __atomic_thread_fence(__ATOMIC_SEQ_CST)
+ #define CPU_TICKS_PER_MSEC (SYSCLOCK_ARM11/1000ULL)
+ size_t envGetHeapSize(void),envGetLinearHeapSize(void);
+--- a/xbox/patches/engine-platform.patch
++++ b/xbox/patches/engine-platform.patch
+@@ -1,6 +1,47 @@
+ --- a/source/audio.c
+ +++ b/source/audio.c
+-@@ -1546,6 +1546,40 @@
++@@ -204,7 +204,7 @@
++ static ndspWaveBuf gWaveBufs[CHANNELS];
++ static ndspAdpcmData gAdpcm[CHANNELS];
++ 
++-static void startVoice(int ch, const Audio* a, int c, bool looping, float pitch, float volume, int pan)
+++static ndspWaveBuf* prepareVoice(int ch, const Audio* a, int c, bool looping, float pitch, float volume, int pan)
++ {
++ 	ndspChnReset(ch);
++ 	ndspChnSetInterp(ch, NDSP_INTERP_POLYPHASE);
++@@ -224,7 +224,7 @@
++ 	wb->nsamples = a->samples;
++ 	wb->adpcm_data = &gAdpcm[ch];
++ 	wb->looping = looping;
++-	ndspChnWaveBufAdd(ch, wb);
+++	return wb;
++ }
++ 
++ static void setVoiceVolume(int ch, float volume, int pan)
++@@ -284,10 +284,18 @@
++ 	if (A.dsp && a && a->channels > 0) {
++ 		in->voice[0] = allocVoice();
++ 		in->voice[1] = a->channels > 1 ? allocVoice() : -1;
++-		if (in->voice[0] >= 0)
++-			startVoice(in->voice[0], a, 0, loop, in->pitch, in->volume, a->channels > 1 ? -1 : 0);
++-		if (in->voice[1] >= 0)
++-			startVoice(in->voice[1], a, 1, loop, in->pitch, in->volume, 1);
+++		int l = in->voice[0], r = in->voice[1];
+++		ndspWaveBuf* left = l >= 0 ? prepareVoice(l, a, 0, loop, in->pitch, in->volume, a->channels > 1 ? -1 : 0) : NULL;
+++		ndspWaveBuf* right = r >= 0 ? prepareVoice(r, a, 1, loop, in->pitch, in->volume, 1) : NULL;
+++		if (left && right) {
+++			if (!tmnxAudioQueueSfxPair(l, left, r, right)) {
+++				freeVoice(&in->voice[0]);
+++				freeVoice(&in->voice[1]);
+++			}
+++		} else if (left)
+++			ndspChnWaveBufAdd(l, left);
+++		else if (right)
+++			ndspChnWaveBufAdd(r, right);
++ 	}
++ }
++ 
++@@ -1546,6 +1554,40 @@
+  
+  const char* audioCurrentMusic(void) { return gSong.playing && !gSong.stopping ? gSong.name : ""; }
+  
+@@ -41,7 +82,7 @@
+  static void musicTick(float dt)
+  {
+  	musicReap(false); // (let-go songs' buffers the reader's done with)
+-@@ -1575,20 +1609,8 @@
++@@ -1575,20 +1617,8 @@
+  			musicMix();
+  		}
+  	}
+--- a/xbox/sound/ndsp_xbox.c
++++ b/xbox/sound/ndsp_xbox.c
+@@ -380,6 +380,40 @@
+ {
+     if (good(ch)) { audio_lock(); clear_queue(&voice[ch]); audio_unlock(); }
+ }
++static void queue_buffer(Buffer *b, ndspWaveBuf *wave)
++{
++    b->owner = wave;
++    b->bytes = wave->data_adpcm;
++    b->samples = wave->nsamples;
++    b->set_state = wave->adpcm_data != NULL;
++    if (b->set_state) b->state = *wave->adpcm_data;
++    b->loop = wave->looping;
++    atomic_store_explicit(&wave->status, NDSP_WBUF_QUEUED, memory_order_release);
++}
++
++/* A stereo effect owns two fresh SFX voices. Publish both under the
++ * same lock: a callback must not consume the first side on its own. */
++bool tmnxAudioQueueSfxPair(int l, ndspWaveBuf *left, int r, ndspWaveBuf *right)
++{
++    if (!good(l) || !good(r) || l < 2 || r < 2 || l == r ||
++        !left || !right || left == right ||
++        !left->data_adpcm || !right->data_adpcm || !left->nsamples ||
++        left->nsamples != right->nsamples || left->looping != right->looping)
++        return false;
++    audio_lock();
++    Voice *a = &voice[l], *b = &voice[r];
++    if (!logical_live || available(a) || available(b)) {
++        ++stats.rejected_buffers;
++        audio_unlock();
++        return false;
++    }
++    queue_buffer(&a->queue[a->read], left);
++    queue_buffer(&b->queue[b->read], right);
++    a->count = b->count = 1;
++    audio_unlock();
++    return true;
++}
++
+ void ndspChnWaveBufAdd(int ch, ndspWaveBuf *wave)
+ {
+     if (!wave) return;
+@@ -413,13 +447,7 @@
+         return;
+     }
+     Buffer *b = ch < 2 ? &music_pending[ch] : &v->queue[(v->read + v->count++) % QSIZE];
+-    b->owner = wave;
+-    b->bytes = wave->data_adpcm;
+-    b->samples = wave->nsamples;
+-    b->set_state = wave->adpcm_data != NULL;
+-    if (b->set_state) b->state = *wave->adpcm_data;
+-    b->loop = wave->looping;
+-    atomic_store_explicit(&wave->status, NDSP_WBUF_QUEUED, memory_order_release);
++    queue_buffer(b, wave);
+     /* Main thread supplies the two sides separately; the callback consumes an
+      * inseparable pair, including when it interrupts a block submission. */
+     if (ch < 2 && music_pending[0].owner && music_pending[1].owner) {
+--- a/xbox/sound/test_ndsp.c
++++ b/xbox/sound/test_ndsp.c
+@@ -202,10 +202,57 @@
+     return ferror(stdout);
+ }
+ 
++static void stereo_effect_callback_boundary(void)
++{
++    const float hard_l[12] = {1.f, 0.f}, hard_r[12] = {0.f, 1.f};
++    uint8_t lbytes[8] = {0x0a, 0x12, 0x34, 0x56, 0x71, 0x23, 0x45, 0x67};
++    uint8_t rbytes[8] = {0x0a, 0xfe, 0xdc, 0xba, 0x9f, 0xed, 0xcb, 0xa9};
++    int16_t out[2048];
++    for (int fixed = 0; fixed <= 1; ++fixed) {
++        ndspInit();
++        fmt(2, 32728.f, true);
++        fmt(3, 32728.f, true);
++        ndspChnSetMix(2, hard_l);
++        ndspChnSetMix(3, hard_r);
++        ndspWaveBuf left = wave(lbytes, 14, NULL, false), right = wave(rbytes, 14, NULL, false);
++        if (!fixed) {
++            /* Legacy schedule, forced callback between the two submits. */
++            ndspChnWaveBufAdd(2, &left);
++        } else {
++            assert(tmnxAudioQueueSfxPair(2, &left, 3, &right));
++            assert(!tmnxAudioQueueSfxPair(2, &left, 3, &right));
++            assert(left.status == NDSP_WBUF_QUEUED && right.status == NDSP_WBUF_QUEUED);
++        }
++        render_stereo(out, 1024);
++        unsigned nonzero_l = 0, nonzero_r = 0;
++        for (unsigned i = 0; i < 1024; ++i) {
++            nonzero_l += out[2*i] != 0;
++            nonzero_r += out[2*i+1] != 0;
++            if (fixed) assert(abs(out[2*i] + out[2*i+1]) <= 1);
++        }
++        assert(nonzero_l > 0 && left.status == NDSP_WBUF_DONE);
++        if (!fixed) {
++            assert(!nonzero_r && right.status == NDSP_WBUF_FREE);
++            ndspChnWaveBufAdd(3, &right);
++            render_stereo(out, 1024);
++            nonzero_r = 0;
++            for (unsigned i = 0; i < 1024; ++i) {
++                assert(!out[2*i]);
++                nonzero_r += out[2*i+1] != 0;
++            }
++            assert(nonzero_r > 0);
++        } else {
++            assert(nonzero_r > 0);
++        }
++        assert(right.status == NDSP_WBUF_DONE);
++        ndspExit();
++    }
++}
++
+ int main(int argc, char **argv)
+ {
+     if (argc == 4) return decode_file(argv[1], atoi(argv[2]), atoi(argv[3]));
+-    known_decoder(); stream_continuity(); loop_pitch_pan_pause(); stereo_queue_gap(); timing_and_tail(); full_load();
+-    puts("PASS: ADPCM predictor/nibble/clipping, context reset and continuity, queued status, pitch/loops, pause/mute, phase-aligned stereo music and resampler clock.");
++    known_decoder(); stream_continuity(); loop_pitch_pan_pause(); stereo_queue_gap(); stereo_effect_callback_boundary(); timing_and_tail(); full_load();
++    puts("PASS: ADPCM predictor/nibble/clipping, context reset and continuity, queued status, pitch/loops, pause/mute, phase-aligned stereo music/SFX and resampler clock.");
+     return 0;
+ }
