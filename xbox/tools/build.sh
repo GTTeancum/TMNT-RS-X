@@ -31,6 +31,13 @@ if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; th
   flags+=(-DTMNX_LOCAL_COOP)
   coop_usb_include=(-I"$lib/usb/libusbohci/inc" -I"$lib/usb/libusbohci_xbox" '-DUSBH_USE_EXTERNAL_CONFIG="usbh_config_xbox.h"')
 fi
+case "${XEMU_XID_HUB:-0}" in
+  0) ;;
+  1)
+    [[ ${#coop_usb_include[@]} -gt 0 ]] || { echo 'XEMU_XID_HUB=1 requires a LOCAL_COOP=1 stage.' >&2; exit 2; }
+    coop_usb_include+=(-DTMNX_XEMU_XID_HUB=1) ;;
+  *) echo 'XEMU_XID_HUB must be 0 or 1.' >&2; exit 2 ;;
+esac
 includes=(-I"$x/compat" -I"$x/include" -I"$stage/include" -I"$stage/source")
 shared=("${flags[@]}" -O1 -D__3DS__ "${includes[@]}" -include "$x/compat/posix.h" -include "$x/compat/fs-wrap.h" -Werror=implicit-function-declaration)
 # No playtest cheats, debug-room entrypoints, recorder overrides or scripted inputs.

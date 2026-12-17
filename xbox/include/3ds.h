@@ -43,6 +43,7 @@ typedef struct {u8* data_adpcm;u32 nsamples;ndspAdpcmData* adpcm_data;bool loopi
 enum {NDSP_WBUF_FREE,NDSP_WBUF_QUEUED,NDSP_WBUF_PLAYING,NDSP_WBUF_DONE,NDSP_INTERP_POLYPHASE,NDSP_FORMAT_MONO_ADPCM,NDSP_OUTPUT_STEREO};
 int ndspInit(void);void ndspExit(void),ndspSetOutputMode(int),ndspSetOutputCount(int),ndspSetMasterVol(float);
 void ndspChnReset(int),ndspChnSetInterp(int,int),ndspChnSetRate(int,float),ndspChnSetFormat(int,int),ndspChnSetAdpcmCoefs(int,const u16*),ndspChnSetMix(int,const float*),ndspChnWaveBufAdd(int,ndspWaveBuf*),ndspChnWaveBufClear(int),ndspChnSetPaused(int,bool);bool ndspChnIsPlaying(int);
+bool tmnxAudioQueueSfxPair(int,ndspWaveBuf*,int,ndspWaveBuf*);
 #define __dmb() __atomic_thread_fence(__ATOMIC_SEQ_CST)
 #define CPU_TICKS_PER_MSEC (SYSCLOCK_ARM11/1000ULL)
 size_t envGetHeapSize(void),envGetLinearHeapSize(void);

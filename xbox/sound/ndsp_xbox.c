@@ -380,6 +380,40 @@ void ndspChnWaveBufClear(int ch)
 {
     if (good(ch)) { audio_lock(); clear_queue(&voice[ch]); audio_unlock(); }
 }
+static void queue_buffer(Buffer *b, ndspWaveBuf *wave)
+{
+    b->owner = wave;
+    b->bytes = wave->data_adpcm;
+    b->samples = wave->nsamples;
+    b->set_state = wave->adpcm_data != NULL;
+    if (b->set_state) b->state = *wave->adpcm_data;
+    b->loop = wave->looping;
+    atomic_store_explicit(&wave->status, NDSP_WBUF_QUEUED, memory_order_release);
+}
+
+/* A stereo effect owns two fresh SFX voices. Publish both under the
+ * same lock: a callback must not consume the first side on its own. */
+bool tmnxAudioQueueSfxPair(int l, ndspWaveBuf *left, int r, ndspWaveBuf *right)
+{
+    if (!good(l) || !good(r) || l < 2 || r < 2 || l == r ||
+        !left || !right || left == right ||
+        !left->data_adpcm || !right->data_adpcm || !left->nsamples ||
+        left->nsamples != right->nsamples || left->looping != right->looping)
+        return false;
+    audio_lock();
+    Voice *a = &voice[l], *b = &voice[r];
+    if (!logical_live || available(a) || available(b)) {
+        ++stats.rejected_buffers;
+        audio_unlock();
+        return false;
+    }
+    queue_buffer(&a->queue[a->read], left);
+    queue_buffer(&b->queue[b->read], right);
+    a->count = b->count = 1;
+    audio_unlock();
+    return true;
+}
+
 void ndspChnWaveBufAdd(int ch, ndspWaveBuf *wave)
 {
     if (!wave) return;
@@ -413,13 +447,7 @@ void ndspChnWaveBufAdd(int ch, ndspWaveBuf *wave)
         return;
     }
     Buffer *b = ch < 2 ? &music_pending[ch] : &v->queue[(v->read + v->count++) % QSIZE];
-    b->owner = wave;
-    b->bytes = wave->data_adpcm;
-    b->samples = wave->nsamples;
-    b->set_state = wave->adpcm_data != NULL;
-    if (b->set_state) b->state = *wave->adpcm_data;
-    b->loop = wave->looping;
-    atomic_store_explicit(&wave->status, NDSP_WBUF_QUEUED, memory_order_release);
+    queue_buffer(b, wave);
     /* Main thread supplies the two sides separately; the callback consumes an
      * inseparable pair, including when it interrupts a block submission. */
     if (ch < 2 && music_pending[0].owner && music_pending[1].owner) {

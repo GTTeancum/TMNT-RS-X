@@ -202,10 +202,57 @@ static int decode_file(const char *path, int16_t h0, int16_t h1)
     return ferror(stdout);
 }
 
+static void stereo_effect_callback_boundary(void)
+{
+    const float hard_l[12] = {1.f, 0.f}, hard_r[12] = {0.f, 1.f};
+    uint8_t lbytes[8] = {0x0a, 0x12, 0x34, 0x56, 0x71, 0x23, 0x45, 0x67};
+    uint8_t rbytes[8] = {0x0a, 0xfe, 0xdc, 0xba, 0x9f, 0xed, 0xcb, 0xa9};
+    int16_t out[2048];
+    for (int fixed = 0; fixed <= 1; ++fixed) {
+        ndspInit();
+        fmt(2, 32728.f, true);
+        fmt(3, 32728.f, true);
+        ndspChnSetMix(2, hard_l);
+        ndspChnSetMix(3, hard_r);
+        ndspWaveBuf left = wave(lbytes, 14, NULL, false), right = wave(rbytes, 14, NULL, false);
+        if (!fixed) {
+            /* Legacy schedule, forced callback between the two submits. */
+            ndspChnWaveBufAdd(2, &left);
+        } else {
+            assert(tmnxAudioQueueSfxPair(2, &left, 3, &right));
+            assert(!tmnxAudioQueueSfxPair(2, &left, 3, &right));
+            assert(left.status == NDSP_WBUF_QUEUED && right.status == NDSP_WBUF_QUEUED);
+        }
+        render_stereo(out, 1024);
+        unsigned nonzero_l = 0, nonzero_r = 0;
+        for (unsigned i = 0; i < 1024; ++i) {
+            nonzero_l += out[2*i] != 0;
+            nonzero_r += out[2*i+1] != 0;
+            if (fixed) assert(abs(out[2*i] + out[2*i+1]) <= 1);
+        }
+        assert(nonzero_l > 0 && left.status == NDSP_WBUF_DONE);
+        if (!fixed) {
+            assert(!nonzero_r && right.status == NDSP_WBUF_FREE);
+            ndspChnWaveBufAdd(3, &right);
+            render_stereo(out, 1024);
+            nonzero_r = 0;
+            for (unsigned i = 0; i < 1024; ++i) {
+                assert(!out[2*i]);
+                nonzero_r += out[2*i+1] != 0;
+            }
+            assert(nonzero_r > 0);
+        } else {
+            assert(nonzero_r > 0);
+        }
+        assert(right.status == NDSP_WBUF_DONE);
+        ndspExit();
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4) return decode_file(argv[1], atoi(argv[2]), atoi(argv[3]));
-    known_decoder(); stream_continuity(); loop_pitch_pan_pause(); stereo_queue_gap(); timing_and_tail(); full_load();
-    puts("PASS: ADPCM predictor/nibble/clipping, context reset and continuity, queued status, pitch/loops, pause/mute, phase-aligned stereo music and resampler clock.");
+    known_decoder(); stream_continuity(); loop_pitch_pan_pause(); stereo_queue_gap(); stereo_effect_callback_boundary(); timing_and_tail(); full_load();
+    puts("PASS: ADPCM predictor/nibble/clipping, context reset and continuity, queued status, pitch/loops, pause/mute, phase-aligned stereo music/SFX and resampler clock.");
     return 0;
 }
