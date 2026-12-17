@@ -1,0 +1,143 @@
+diff --git a/xbox/LOCAL-COOP.md b/xbox/LOCAL-COOP.md
+--- a/xbox/LOCAL-COOP.md
++++ b/xbox/LOCAL-COOP.md
+@@ -7,6 +7,32 @@
+ The original Xbox White button uses the existing cheer/revive action. Left trigger still taunts. Controller disconnection clears input but leaves that player's slot assigned; reconnect on the same verified physical port, release held controls, and then play on. No late join from an unassigned mid-stage slot. Joined controllers can pause, and one failed player does not trigger team game-over. A team continue retains each player's score and restarts lives using the existing continue flow.
+ 
+ The test target is four pads connected directly to the Xbox's numbered ports. The opt-in adapter matches a unique SDL instance to a current pinned nxdk XID UID while holding the same joystick lock as USB detection. It copies only the port label from a direct root connection, or the stock single internal four-port hub topology when the kernel identifies it. It rejects missing, ambiguous, or external-hub paths rather than treating SDL's enumeration fallback as a physical port. No SDK or default-path change is needed. Real four-port XID behavior still needs console validation.
++
++### Private xemu controller-hub profile (off by default)
++
++For a separate CPU test build only, use
++`make -C xbox LOCAL_COOP=1 XEMU_XID_HUB=1 BUILD=/path/to/private/build`
++with the normal pinned SDK. This requires a local co-op stage and adds one
++runtime-only define. It does not change the normal, solo or stock co-op builds.
++
++xemu 0.8.140 maps both keyboard-backed and SDL-backed controllers behind
++a three-port expansion hub on each daughterboard port. This profile
++recognizes only the pinned virtual Duke and S descriptor pairs on leaf 1,
++below the matching three-port hub and a flagged four-port daughterboard
++on OHCI 1. It verifies both hub descriptors, keeps the unique UID and
++console-root checks, and never treats leaf 2/3, a keyboard or an SDL index
++as a console port. Seats retain first-admission order; after reconnect
++each verified console port retains its prior seat. A previous direct-path
++test did not exercise this extra hop.
++
++This does **not** identify physical controller hubs. Before widening stock
++admission, capture each genuine S and Duke directly on each port of Xbox
++boards with and without the internal USB hub flag. Record actual parent
++chains, hub counts, USB IDs/revisions, XID descriptors and mapped roots
++before and after replug, including expansion devices. Check an ordinary
++external hub as a negative control. Do not promote an indistinguishable
++external topology. Verify P1 input, P2 neutral replug, independent P3/P4
++actions and the original HUD in an occupied stage before claiming live play.
+ 
+ Use only a private, prepared asset directory for the headless controls:
+ 
+diff --git a/xbox/include/tmnx-xid-root.h b/xbox/include/tmnx-xid-root.h
+--- a/xbox/include/tmnx-xid-root.h
++++ b/xbox/include/tmnx-xid-root.h
+@@ -4,6 +4,51 @@
+ 
+ #include <stdbool.h>
+ #include <stdint.h>
++#if defined(TMNX_XEMU_XID_HUB) && TMNX_XEMU_XID_HUB
++#include <stddef.h>
++
++/* Private xemu 0.8.140 (04ff7fb) profile, NOT hardware identification.
++ * system/vl.c creates the four-port daughterboard on OHCI 1. The UI
++ * binds both input sources as 1.<console bus>.<1: pad | 2,3: XMU>.
++ * Validate both hubs instead of treating arbitrary ancestors as ports. */
++static inline const UDEV_T* tmnxXidXemuHub(const HUB_DEV_T* hub, unsigned ports)
++{
++    if (!hub || hub->bNbrPorts != ports || !hub->iface || !hub->iface->udev)
++        return NULL;
++    const UDEV_T* const dev = hub->iface->udev;
++    const DESC_DEV_T* const d = &dev->descriptor;
++    return d->bDeviceClass == USB_CLASS_HUB && d->idVendor == 0x0409 &&
++           d->idProduct == 0x55aa && d->bcdUSB == 0x0110 && d->bcdDevice == 0x0101
++           ? dev : NULL;
++}
++
++static inline const UDEV_T* tmnxXidXemuPortDevice(const xid_dev_t* x, bool internalHub)
++{
++    const UDEV_T* const pad = x->iface->udev;
++    if (!pad->parent || pad->parent->bNbrPorts != 3)
++        return pad; /* unchanged stock validation below */
++    if (!internalHub || pad->port_num != 1) return NULL;
++
++    const UDEV_T* const controller = tmnxXidXemuHub(pad->parent, 3);
++    if (!controller || controller == pad) return NULL;
++    const UDEV_T* const board = tmnxXidXemuHub(controller->parent, 4);
++    if (!board || board == controller || board == pad || board->parent || board->port_num != 1)
++        return NULL;
++
++    /* Use the literal USB/XID pairs from hw/xbox/xid-gamepad.c, not the
++     * SDL device order or the S/Duke names of nxdk's subtype constants. */
++    const DESC_DEV_T* const d = &pad->descriptor;
++    const xid_descriptor* const xid = &x->xid_desc;
++    if (d->bDeviceClass != 0 || d->idVendor != 0x045e || d->idVendor != x->idVendor ||
++        d->idProduct != x->idProduct ||
++        d->bcdUSB != 0x0110 || d->bcdDevice != 0x0100 || xid->bLength != 16 ||
++        xid->bDescriptorType != 0x42 || xid->bcdXid != 0x0100 ||
++        xid->bMaxInputReportSize != 20 || xid->bMaxOutputReportSize != 6 ||
++        !((x->idProduct == 0x0202 && xid->bSubType == 1) ||
++          (x->idProduct == 0x0289 && xid->bSubType == 2))) return NULL;
++    return controller; /* the existing code verifies/maps its console bus */
++}
++#endif
+ 
+ /* The caller supplies the pinned nxdk xid_dev_t / UDEV_T / HUB_DEV_T
+  * declarations (or equivalent test records). The XID list and its parent
+@@ -13,7 +58,12 @@
+ {
+     if (x->xid_desc.bType != XID_TYPE_GAMECONTROLLER || !x->iface || !x->iface->udev)
+         return 0;
++#if defined(TMNX_XEMU_XID_HUB) && TMNX_XEMU_XID_HUB
++    const UDEV_T* const pad = tmnxXidXemuPortDevice(x, internalHub);
++    if (!pad) return 0;
++#else
+     const UDEV_T* const pad = x->iface->udev;
++#endif
+     const HUB_DEV_T* const hub = pad->parent;
+     if (!internalHub) {
+         if (hub) return 0;
+@@ -34,10 +84,21 @@
+ static inline unsigned tmnxXidVerifiedRoot(const xid_dev_t* devices, uint32_t uid, bool internalHub)
+ {
+     unsigned wanted = 0, seen = 0, ambiguous = 0, matches = 0, entries = 0;
++#if defined(TMNX_XEMU_XID_HUB) && TMNX_XEMU_XID_HUB
++    const HUB_DEV_T* board = NULL;
++#endif
+     for (const xid_dev_t* x = devices; x; x = x->next) {
+         if (++entries > 4) return 0; /* the pinned XID list has at most four entries */
+         const unsigned port = tmnxXidDirectPort(x, internalHub);
+         if (port) {
++#if defined(TMNX_XEMU_XID_HUB) && TMNX_XEMU_XID_HUB
++            if (internalHub) {
++                const HUB_DEV_T* root = x->iface->udev->parent;
++                if (root->bNbrPorts == 3) root = root->iface->udev->parent;
++                if (board && root != board) return 0; /* conflicting daughterboards */
++                board = root;
++            }
++#endif
+             const unsigned bit = 1u << port;
+             ambiguous |= seen & bit;
+             seen |= bit;
+diff --git a/xbox/tools/build.sh b/xbox/tools/build.sh
+--- a/xbox/tools/build.sh
++++ b/xbox/tools/build.sh
+@@ -31,6 +31,13 @@
+   flags+=(-DTMNX_LOCAL_COOP)
+   coop_usb_include=(-I"$lib/usb/libusbohci/inc" -I"$lib/usb/libusbohci_xbox" '-DUSBH_USE_EXTERNAL_CONFIG="usbh_config_xbox.h"')
+ fi
++case "${XEMU_XID_HUB:-0}" in
++  0) ;;
++  1)
++    [[ ${#coop_usb_include[@]} -gt 0 ]] || { echo 'XEMU_XID_HUB=1 requires a LOCAL_COOP=1 stage.' >&2; exit 2; }
++    coop_usb_include+=(-DTMNX_XEMU_XID_HUB=1) ;;
++  *) echo 'XEMU_XID_HUB must be 0 or 1.' >&2; exit 2 ;;
++esac
+ includes=(-I"$x/compat" -I"$x/include" -I"$stage/include" -I"$stage/source")
+ shared=("${flags[@]}" -O1 -D__3DS__ "${includes[@]}" -include "$x/compat/posix.h" -include "$x/compat/fs-wrap.h" -Werror=implicit-function-declaration)
+ # No playtest cheats, debug-room entrypoints, recorder overrides or scripted inputs.
