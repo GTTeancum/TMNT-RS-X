@@ -3,6 +3,7 @@
 # Do not glob experiments/marvel: earlier diagnostics and duplicate engine code
 # are deliberately excluded. Declaration/inlined policy headers are not units.
 marvel_arcade_enemy_hp.c
+marvel_arcade_enemy_speed.c
 marvel_arcade_freeplay_continues.c
 marvel_arcade_launch_local.c
 marvel_arcade_modifiers.c

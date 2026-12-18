@@ -21,3 +21,6 @@ not a fallback start-stage entry or network path.
 [DoubleHP's existing combat owners](marvel-arcade-enemy-hp.md) stay
 distinct: ordinary Enemy restores its own baseline; Boss and the hands
 use separate authored player-count rules at their actual lifecycle sites.
+
+[FasterEnemies](marvel-arcade-enemy-speed.md) takes effect in the live
+Enemy movement query, not by modifying stored speeds or cooldowns.
