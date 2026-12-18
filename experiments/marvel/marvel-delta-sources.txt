@@ -19,6 +19,7 @@ marvel_hero_roster_lookup.c
 marvel_message_boundary.c
 marvel_mission_gate.c
 marvel_mission_catalog_gate.c
+marvel_menu_move_stock.c
 marvel_mission_award.c
 marvel_mission_awarded_rows.c
 marvel_mission_result_publish.c

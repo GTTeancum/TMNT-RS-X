@@ -11,3 +11,10 @@ FindNextBestSelection IL 0x1f-0x143: exclude current, disabled and hidden. Rejec
 Native source/frontend.c availableCharacter does modulo linear search using save heroLock, returning 0 when none; panelTick only uses Up/Down in PANEL_SELECT_CHARACTER and drives existing cursor/selection/sound. Keep both default paths untouched. The smallest optional hook is ONLY that phase: live product item flags -> validation -> projected repeated direction -> choose an existing item index -> existing cursor and refresh; emit the product local SelectionChange only when the managed owner would (HasChanged) and preserve same-update confirm behavior. Do not wire by consuming this panel's existing Left/Right palette path or pretend its Up/Down down-edge values reproduce repeated MenuMove. The late-slot main-hero confirmation's automatic Right-then-Down option can call the same helper via the existing confirmation owner if appropriate. Carousel, online conflicts, pad repeat thresholds, lock presentation/refresh and exact live item provider are not added here.
 
 Source-only. No C compilation, execution, tests, original title launch, source checkout changes or export.
+
+The [optional stock MenuMove leaf](marvel-menu-move-stock-handoff.md)
+separates physical edge detection from the actual action-reference repeat
+timer. The outer menu and character panel can both query it in one fixed
+step; the first due repeat observation advances the same timer. Do not
+compute a cached per-frame vector or derive raw stick coordinates from
+already quantized native axes. No platform connection is installed here.
