@@ -70,3 +70,12 @@ the later trigger may restart the pending behavior. With destruction
 in an earlier frame, a later camera request may arrive after combat
 entry and be ignored. The source seam holds these independent triggers
 and leaves the hit result and contact observations to the real callbacks.
+
+Actual grounded movement writes the chosen walk/run acceleration to both
+XY axes (keeps Z), gates controller direction by actual control, and
+uses the source walk-speed getter for the requested XY velocity caps.
+Getting the turn/facing right requires the live animator: an idle-facing
+change calls the turn-to-position path, while a non-turning case updates
+flip directly. Reversal follows the cap write and checks X first, else Y;
+it never reverses both components in that callback. The grounded helper
+does not invent a flying branch, a controller deadzone, or a body step.
