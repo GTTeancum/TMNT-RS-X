@@ -29,6 +29,8 @@ single_hit MARVEL_SINGLE_HIT_TEST
 team_swap MARVEL_TEAM_SWAP_TEST
 ground_walk MARVEL_GROUND_WALK_TEST
 enemy_combat_gate MARVEL_ENEMY_COMBAT_GATE_TEST
+enemy_range MARVEL_ENEMY_RANGE_TEST
+enemy_seek MARVEL_ENEMY_SEEK_TEST
 SPECS
 nxdk-cc "${flags[@]}" -c "$src/smoke_main.c" -o "$work/smoke_main.obj"
 lib="$NXDK_DIR/lib"
