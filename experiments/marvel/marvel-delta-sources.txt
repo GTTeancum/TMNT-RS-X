@@ -4,6 +4,7 @@
 # are deliberately excluded. Declaration/inlined policy headers are not units.
 marvel_arcade_launch_local.c
 marvel_arcade_modifiers.c
+marvel_arcade_vampire_health.c
 marvel_attack_compat.c
 marvel_attack_lineage_verify.c
 marvel_base_reaction_armor.c

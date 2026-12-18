@@ -1,0 +1,81 @@
+--- a/source/character.c
++++ b/source/character.c
+@@ -1275,11 +1275,28 @@
+ 	}
+ }
+ 
+-static void internalProcessAttackResult(Character* c, Scene* s, AttackResult* r, int prevHP)
++/* Optional product implementation must resolve real typed receiver identity
++ * and keep this synchronous. No product sidecar, result layout or default
++ * combat changes are assumed here. */
++#ifdef MARVEL_CREATOR_KO_RESULT_TRANSPORT
++extern void marvelAfterOrdinaryHurtResult(Character* c, Scene* s,
++                                          const AttackResult* r, int32_t damageDone);
++#endif
++
++static void internalProcessAttackResult(Character* c, Scene* s, AttackResult* r, int prevHP,
++                                        const int32_t* directHPDamageDone)
+ {
+ 	int hpLoss = prevHP - c->hp; // (AttackResultExtraInfo.HPLoss, before the result's processed)
+ 	c->pendingHit = *r;
+ 	c->cvt->processAttackResult(c, s, r, true);
++#ifdef MARVEL_CREATOR_KO_RESULT_TRANSPORT
++	/* Subtype aftermath: after the actual Enemy handler and before the
++	 * outer result broadcast and stage challenge callbacks. */
++	if (directHPDamageDone)
++		marvelAfterOrdinaryHurtResult(c, s, r, *directHPDamageDone);
++#else
++	(void)directHPDamageDone;
++#endif
+ 	sceneBroadcast(s, &c->obj, MSG_ATTACK_RESULT, r);
+ 	if (s->challenges) // (and the stage's: its challenges)
+ 		challengesAttackResult(s, c->obj.kind == OBJ_PLAYER, hpLoss, r->damage.valid ? r->damage.damageType : 0,
+@@ -1310,6 +1327,9 @@
+ static void internalHurt(Character* c, Scene* s, const DamageInfo* dIn, AttackResult* r)
+ {
+ 	bool wasAlive = !charIsDead(c);
++	#ifdef MARVEL_CREATOR_KO_RESULT_TRANSPORT
++	const bool initialDirectHP = !c->hurtOwner;
++#endif
+ 	int currentHP = c->hurtOwner ? c->hurtOwner->hp : c->hp; // (CurrentHP: KrangTorso's its owner's)
+ 	DamageInfo dmg = *dIn;
+ 	float damage = getDamage(&dmg, c);
+@@ -1324,6 +1344,16 @@
+ 	}
+ 	if (!c->cvt->hurt(c, s, &dmg))
+ 		return;
++	const int32_t* directHPDamageDone = NULL;
++#ifdef MARVEL_CREATOR_KO_RESULT_TRANSPORT
++	int32_t damageDone;
++	if (initialDirectHP && !c->hurtOwner) {
++		const uint32_t bits = (uint32_t)currentHP - (uint32_t)c->hp;
++		damageDone = bits <= INT32_MAX ? (int32_t)bits :
++		             (int32_t)((int64_t)bits - INT64_C(4294967296));
++		directHPDamageDone = &damageDone;
++	}
++#endif
+ 	bool ko = charIsDead(c);
+ 	uint8_t t = dmg.damageType;
+ 	// CanGetFreezeDamage, CanGetBurnDamage, CanGetElectricDamage, CanGetSquishedDamage: players only, not mutated
+@@ -1364,7 +1394,7 @@
+ 		r->result = RESULT_UNAFFECTED;
+ 	r->wasOnGround = charIsOnGround(c);
+ 	r->victimHasJustDied = c->obj.kind != OBJ_BREAKABLE && charIsDead(c) && wasAlive; // (Breakable.CanDie is false)
+-	internalProcessAttackResult(c, s, r, currentHP);
++	internalProcessAttackResult(c, s, r, currentHP, directHPDamageDone);
+ }
+ 
+ AttackResult charApplyAttack(Character* c, Scene* s, Character* attacker, int attackBoxIndex, const DamageInfo* d,
+@@ -1426,10 +1456,10 @@
+ 		internalHurt(c, s, d, &r);
+ 	} else if (d->damageType == DAMAGE_SLIP) {
+ 		r.result = RESULT_SLIPPED;
+-		internalProcessAttackResult(c, s, &r, c->hp);
++		internalProcessAttackResult(c, s, &r, c->hp, NULL);
+ 	} else if (d->damageType == DAMAGE_POKE_TRIGGER) {
+ 		r.result = RESULT_POKE_TRIGGERED;
+-		internalProcessAttackResult(c, s, &r, c->hp);
++		internalProcessAttackResult(c, s, &r, c->hp, NULL);
+ 	}
+ 	return r;
+ }

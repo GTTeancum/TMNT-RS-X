@@ -52,3 +52,8 @@ before enabling this adapter. No actor registry, scheduler, second damage
 constructor or native changes were added.
 
 Source-only handoff. No build, tests, exports or pushes.
+
+The [unapplied result transport](marvel-creator-ko-result-transport.md)
+carries the signed value across the one proven native Hurt and post-base
+sequence without extending the shared result layout. It supplies no
+typed actor/recipient binding or fallback result.
