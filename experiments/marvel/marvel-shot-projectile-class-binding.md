@@ -60,3 +60,25 @@ An [unapplied scene metadata reader extension](marvel-shot-scene-descriptors.md)
 adds the exact inherited Projectile and concrete Shot field descriptors to
 the existing typed prep catalog. The standalone pool template, effective
 instance overrides and actual native actor materialization remain unbound.
+
+## Keep ordinary Shot on the existing projectile scheduler
+
+The first missing connection is between the effective typed Shot template
+and a specific native pool member with proven template and pack ownership.
+The native projectile constructor, animator, pool, physics and tick already
+own the equivalent shared work. Adding Shot to a name filter or casting it
+to the generic base class does not prove that connection. Ordinary wall
+contact consumes the actual live body reference; it does not need a live
+GUID registry. Do not add one for this path. Authored SceneInstance and
+forced-GUID routes are separate and remain unsupported.
+
+After real member acquisition is established, compare the shared throw
+entry against the source inputs. Existing native extended spawn takes
+acceleration, speed and max-speed vectors, but recalculates direction
+from them. Marvel keeps supplied direction (or facing when absent) when
+the authored speed-selection branch gives a zero vector. On the real
+game-gravity path it also scales both gravity terms by the typed attack
+factor. Feed the verified final vectors and decision at the one existing
+throw owner only after materialization is proven. No repeat spawn or
+separate projectile tick, no native mask cast from managed collision
+flags, and no fire-counter/shot callback until a real throw.

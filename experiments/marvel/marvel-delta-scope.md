@@ -104,3 +104,10 @@ attack-row reference is not enough to recover a live hit's current damage
 type after a mutation. The narrow proposed adapter borrows that type for
 the original synchronous Hurt call only; persistent hits and hit results
 require their own proven ownership.
+
+The [Story node materialization audit](marvel-story-map-node-materialization.md)
+identifies the real authored control and StageData inputs needed by
+Continue. The [typed melee scope decision](marvel-melee-damage-scope.md)
+keeps generic collision out of the port: provide live typed data to
+Marvel-specific readers such as Cosmic Hold instead of replacing the
+shared hit path.
