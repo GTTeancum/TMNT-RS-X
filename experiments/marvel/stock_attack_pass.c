@@ -109,7 +109,9 @@ bool marvel_stock_attack_pass(const MarvelAttackCaches *c,const MarvelStockAttac
         return false;
     for (size_t i=0;i<c->attacker.count;++i) {
         MarvelAttackActor a=c->attacker.id[i];
-        if (!o->should_process(ctx,a)) continue;
+        bool process;
+        if (!o->should_process(ctx,a,&process)) return false;
+        if (!process) continue;
         unsigned attacks;
         if (!o->attack_count(ctx,a,&attacks)) return false;
         for (unsigned j=0;j<attacks;++j) {
@@ -120,8 +122,13 @@ bool marvel_stock_attack_pass(const MarvelAttackCaches *c,const MarvelStockAttac
                                     box.target_flags==2u?&c->friendly:&c->defender;
             for (size_t k=0;k<v->count;++k) {
                 const MarvelAttackActor b=v->id[k];
-                if (!o->should_process(ctx,b) || o->skip_vulnerability(ctx,b) ||
-                    !o->candidate(ctx,a,&box,b)) continue;
+                bool skip,eligible;
+                if (!o->should_process(ctx,b,&process)) return false;
+                if (!process) continue;
+                if (!o->skip_vulnerability(ctx,b,&skip)) return false;
+                if (skip) continue;
+                if (!o->candidate(ctx,a,&box,b,&eligible)) return false;
+                if (!eligible) continue;
                 unsigned vulnerabilities;
                 if (!o->vulnerability_count(ctx,b,&vulnerabilities) ||
                     vulnerabilities>MARVEL_ATTACK_CONTACT_LIMIT) return false;

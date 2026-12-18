@@ -15,15 +15,17 @@ typedef enum MarvelIdleLightReply {
 typedef struct MarvelIdleInputsOps {
     /* Actions match current game observations. For Swap/Power/Special and
      * CheckHeavy this callback may dispatch that actual action as part of
-     * returning true. Fall means !frozen && !IsOnGround. */
-    bool (*try_action)(void *,MarvelIdleAction);
+     * setting taken=true. Return false for an unsupported source query,
+     * distinct from returning true with taken=false. Fall means
+     * !frozen && !IsOnGround. */
+    bool (*try_action)(void *,MarvelIdleAction,bool *taken);
     bool (*enter_state)(void *,unsigned);
     bool (*dispatch_dodge_or_block)(void *);
     /* Resolve live standard index, call TryStartAttack, and only on success
      * clear the index before entering attack. On rejection go to movement,
      * not to Power/Special. */
     MarvelIdleLightReply (*dispatch_light)(void *);
-    bool (*fsm_has_changed)(void *);
+    bool (*fsm_has_changed)(void *,bool *changed);
     bool (*select_movement)(void *,float,bool);
 } MarvelIdleInputsOps;
 

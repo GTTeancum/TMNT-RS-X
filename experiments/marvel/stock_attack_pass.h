@@ -40,13 +40,14 @@ typedef struct MarvelLiveAttackBox {
 } MarvelLiveAttackBox;
 
 typedef struct MarvelStockAttackOps {
-    bool (*should_process)(void *,MarvelAttackActor);
-    bool (*skip_vulnerability)(void *,MarvelAttackActor);
+    bool (*should_process)(void *,MarvelAttackActor,bool *);
+    bool (*skip_vulnerability)(void *,MarvelAttackActor,bool *);
     bool (*attack_count)(void *,MarvelAttackActor,unsigned *);
     bool (*attack_read)(void *,MarvelAttackActor,unsigned,MarvelLiveAttackBox *);
     /* Receives stock 256-unit quadrant inputs through the real adapter.
-     * Declining is only the engine's actual range/candidate early-out. */
-    bool (*candidate)(void *,MarvelAttackActor,const MarvelLiveAttackBox *,MarvelAttackActor);
+     * Return false for unsupported; eligible=false is only the
+     * engine's actual range/candidate early-out. */
+    bool (*candidate)(void *,MarvelAttackActor,const MarvelLiveAttackBox *,MarvelAttackActor,bool *eligible);
     bool (*vulnerability_count)(void *,MarvelAttackActor,unsigned *);
     bool (*intersects_one)(void *,MarvelAttackActor,unsigned,const MarvelLiveAttackBox *,
                            MarvelAttackActor,unsigned,bool *);

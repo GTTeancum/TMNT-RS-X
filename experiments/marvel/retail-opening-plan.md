@@ -154,3 +154,13 @@ single-hit helper takes the real ID/readback and fails when caller
 capacity is exhausted, rather than dropping older contacts or
 substituting fake per-enemy namespaces. Multi-hit and thrown/grab paths
 still need their distinct source callbacks.
+
+For ordinary extended melee damage, the real defender first evaluates
+its ignored-hit rules, reads the indexed box, prepares the result and
+sets LastAttacker. It checks parry, successful block, and the general
+shield-handled/pass-through path in that order. A normal accepted
+contact is recorded before effective damage and invincibility decide
+whether InternalHurt runs. The live result later reaches attacker
+OnAttackOutcome. The callback bridge intentionally excludes thrown,
+grab, projectile and multi-hit routes; no fixed damage or KO is
+injected at the collision stage.
