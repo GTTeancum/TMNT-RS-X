@@ -49,6 +49,8 @@ build_test ground_walk MARVEL_GROUND_WALK_TEST
 build_test enemy_combat_gate MARVEL_ENEMY_COMBAT_GATE_TEST
 build_test enemy_range MARVEL_ENEMY_RANGE_TEST
 build_test enemy_seek MARVEL_ENEMY_SEEK_TEST
+build_test enemy_dropin MARVEL_ENEMY_DROPIN_TEST
+build_test first_bug_sequence MARVEL_FIRST_BUG_SEQUENCE_TEST
 
 if [ -z "$archive" ]; then
     printf '%s\n' 'Synthetic checks passed. Owned-data checks not requested.'
@@ -65,6 +67,8 @@ build_shared first_encounter_core
 build_shared controlled_enemy_attack
 build_shared enemy_combat_gate
 build_shared enemy_seek
+build_shared enemy_dropin
+build_shared first_bug_sequence
 python3 replay_new_york.py "$archive" "$work/libwave_rules.so"
 expect_failure 'FAIL:' python3 replay_new_york.py "$work/missing.7z" "$work/libwave_rules.so"
 expect_failure 'C returned' python3 replay_new_york.py "$archive" "$work/libwave_rules.so" --inject-mismatch
@@ -110,6 +114,20 @@ run_enemy_approach() {
 run_enemy_approach "$archive"
 expect_failure 'FAIL:' run_enemy_approach "$work/missing.7z"
 expect_failure 'expected one 10-damage' run_enemy_approach "$archive" --inject-mismatch
+run_bug_dropin() {
+    python3 replay_bug_dropin.py "$1" "$work/libenemy_dropin.so" "$work/libanimation_step.so" ${2+"$2"}
+}
+run_bug_dropin "$archive"
+expect_failure 'FAIL:' run_bug_dropin "$work/missing.7z"
+expect_failure 'expected authored Land end' run_bug_dropin "$archive" --inject-mismatch
 python3 replay_hurt_clock.py "$archive" "$work/libenemy_combat_gate.so"
 expect_failure 'authored reference' python3 replay_hurt_clock.py "$archive" "$work/libenemy_combat_gate.so" --inject-mismatch
+run_bug_sequence() {
+    sequence_archive=$1; shift
+    python3 replay_bug_sequence.py "$sequence_archive" "$work/combat.json" \
+        "$work/libfirst_bug_sequence.so" "$@"
+}
+run_bug_sequence "$archive"
+expect_failure 'FAIL:' run_bug_sequence "$work/missing.7z"
+expect_failure 'native sequence outcome' run_bug_sequence "$archive" --inject-mismatch
 printf '%s\n' 'Owned-data checks and negative controls passed.'
