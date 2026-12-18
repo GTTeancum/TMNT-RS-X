@@ -9,6 +9,7 @@ marvel_character_grid_nav.c
 marvel_corps_seen.c
 marvel_cosmic_hold_policy.c
 marvel_delta_vault.c
+marvel_direct_shield_policy.c
 marvel_flight_delta.c
 marvel_fixed_hero_slot.c
 marvel_health_attachment.c

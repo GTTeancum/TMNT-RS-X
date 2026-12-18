@@ -29,3 +29,10 @@ ShieldType enum Normal=0 and Shield=1, not ShieldSetupType's indexed box selecto
 - Additional ShouldIgnoreAttack overrides: **Breakable** independently handles enemy projectile flag and is not ordinary Hold result ownership; **Klaw** tests vulnerability after base; **MasterMold** guards its own direct/projectile source then delegates; **RotatingTurret** uses custom state/projectile-owner rule and is not a generic `shouldIgnoreAttack` equivalent. There is no evidence the shared TMNT `ignoresAttacker` attack-box check can represent these with the right order or side effects.
 
 **Minimum future connection:** Select only a verified typed victim's virtual direct route; carry genuinely bound hit type/owner/attack and read-only current actor state. Keep native `has_exact_residual_route` false until that route has the correct virtual ignore, body shield, typed effective-damage, and damage-reset entries. Existing direct-hit insertion/hurt owner are reuse sites, not shortcuts. An unshielded ordinary actor alone does not make the unchanged native helper exact. No build/test/boot/push or new source implementation in this pass.
+
+The [isolated body-shield leaf](marvel_direct_shield_policy.h) is scoped to
+an already bound ordinary base direct route at index -1. It queries the
+actual body shield before reading the other gates. Block side effects and
+the outer Unaffected return remain distinct, as do pass and no-shield
+continuations on the same true result. No custom override or native direct
+damage route is enabled by adding this source.
