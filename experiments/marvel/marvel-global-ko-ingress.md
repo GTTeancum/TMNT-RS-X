@@ -15,3 +15,8 @@ Native source/enemy.c:1375–1403 really owns the common Enemy KO constructor vi
 **Coverage explicitly incomplete:** managed Boss.StateKO constructor calls the Enemy base first, while TMNT boss dispatch intercepts ENEMY_KO in bossRunState/bossStateKO and has finalization separate from the common function (enemy.c:4124; boss.inl:2575–2584). It needs its own verified hook; do not attach both. Owned CosmicDrone's custom constructor emits its own #76 instead of relying on the common C point; the Rusher slide and Skiff knockout have other source-specific publishers. No attempt is made to route them through ENEMY_KO or assert aggregate parity. The actual global tally provider cannot be offered to the complete snapshot until required genuine emitter coverage and owner lifetime/order are bound.
 
 Static source audit only. Neither native checkout nor award code changed. No compile, build, tests, execution or export.
+
+The [separate native Boss constructor gap](marvel-boss-global-ko-match.md)
+also matches the inherited base publish for a positively bound product
+Boss. It is exclusive with the common Enemy route. Neither route currently
+binds any product actor or proves complete aggregate coverage.

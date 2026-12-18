@@ -68,3 +68,12 @@ rectangle nor a native string Shoot is an equivalent substitute. The plan
 records the native pool call's true position and direction; it does not
 spawn, adjust the projectile outside walls, commit damage ID reuse, advance
 the shot index, or claim any derived character override is bound.
+
+The optional [wall-placement](marvel_native_projectile_wall_placement.h) leaf
+reuses the real native floor sampler only when the active map preserves
+the original cell semantics. It preserves the distinct invalid/empty
+branches and retries from the original origin in the default direction.
+Only after that real position write can the [damage-ID leaf](marvel_native_projectile_reuse_id.h)
+address the spawned projectile's genuine mutable box-zero record. Prior ID
+zero is meaningful. Neither leaf supplies native projectile construction,
+virtual damage-object selection, or the real shot-completion side effects.
