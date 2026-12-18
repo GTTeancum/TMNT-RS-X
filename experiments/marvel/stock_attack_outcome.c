@@ -16,10 +16,9 @@ bool marvel_stock_attack_outcome(MarvelStockOutcomeActor who,MarvelSoloBody *bod
         if (!o->enemy_in_stagger_state_12||!o->start_stagger||!o->enemy_apply_parry_stagger_pushback)
             return false;
     } else return false;
-    /* Engine AttackResult.DidDamage is classification 0, not DamageDone>0.
-     * Base class skips result 1, otherwise runs extended FX BEFORE gating
-     * the current attack's hit latch and displacement by result kind. */
-    const bool did_damage=r.kind==0u;
+    /* Virtual AttackResultEx.DidDamage includes 2 and 3 beyond the
+     * engine's 0. Neither is a test of positive HP loss. */
+    const bool did_damage=r.kind==0u||(r.extended&&(r.kind==2u||r.kind==3u));
     if (r.kind!=1u) {
         if (r.extended) o->spawn_hit_fx(o->ctx,&r);
         if (r.victim_present&&(did_damage||r.kind==4u||r.kind==5u)) {

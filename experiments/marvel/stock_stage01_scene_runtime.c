@@ -158,9 +158,15 @@ static bool step(void *ctx,MarvelWorldPhase p,float dt)
             return links(s,p);
         case MARVEL_BODY_POST_TICK_ALL:
             return terrain(s,true);
-        case MARVEL_ATTACK_VISIT_LIVE_BOXES:
-            return marvel_stock_attack_drain(&s->pending_attacks,&s->attack_caches,&s->attack_drain)&&
-                   marvel_stock_attack_pass(&s->attack_caches,s->attack_ops,s->attack_world);
+        case MARVEL_ATTACK_VISIT_LIVE_BOXES: {
+            MarvelStockAttackOps attack;
+            MarvelStockAttackDrainOps drain;
+            s->contacts.next_physical_pending=&s->pending_bodies;
+            return marvel_stock_scene_contact_ops(&s->contacts,&attack)&&
+                   marvel_stock_scene_contact_drain(&s->contacts,&drain)&&
+                   marvel_stock_attack_drain(&s->pending_attacks,&s->attack_caches,&drain)&&
+                   marvel_stock_attack_pass(&s->attack_caches,&attack,&s->contacts);
+        }
         case MARVEL_SCENE_DAMAGE_DISPLAY:
             return mhd_tick_display(s->damage_display,dt);
         default:
@@ -177,7 +183,7 @@ bool marvel_stock_stage01_scene_tick(MarvelStockStage01SceneRuntime *s,float dt)
         !s->native.native_tile_layers_before_go||!s->native.native_playfield_after_go||
         !s->native.active_body_count||!s->native.active_body||!s->native.active_body_terrain||
         !s->native.read_physical_camera||!s->native.read_body_camera_follow||
-        !s->native.after_camera_body_position||!s->native.read_link_parent||!s->attack_ops||!s->damage_display)
+        !s->native.after_camera_body_position||!s->native.read_link_parent||!s->contacts.actor_view||!s->damage_display)
         return false;
 
     const MarvelSoloSceneOps clocks={.phase=step,.read=read_clocks,.write_freeze=write_freeze,.local_seats=1};

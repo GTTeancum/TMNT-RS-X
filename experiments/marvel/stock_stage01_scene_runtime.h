@@ -8,7 +8,7 @@
 #include "stock_scene_camera_collision.h"
 #include "stock_body_links.h"
 #include "stock_body_pairs.h"
-#include "stock_attack_pass.h"
+#include "stock_scene_contact_bind.h"
 #include "opening_hud_receipts.h"
 
 typedef struct MarvelStockStage01SceneServices {
@@ -42,9 +42,7 @@ typedef struct MarvelStockStage01SceneRuntime {
     MarvelBodyPairCache body_cache;
     MarvelBodyPairStats body_pair_stats;
     MarvelStockLayerTickOrder next_tick;
-    MarvelStockAttackDrainOps attack_drain;
-    const MarvelStockAttackOps *attack_ops;
-    void *attack_world;
+    MarvelStockContactBind contacts; /* same live actor registry as physical passes */
     MarvelStockPendingAttacks pending_attacks;
     MarvelAttackCaches attack_caches;
     MhdDamageDisplay *damage_display;
