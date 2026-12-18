@@ -43,3 +43,9 @@ actual, independently equivalent channels after a completed native body step.
 Playfield aggregate includes body response; it is not a tile-only snapshot.
 Camera equivalence is independent. Unobserved or unsupported does not mean
 zero. No capture is installed and no collision solver changed.
+
+[Projectile reset bounds](marvel_shot_projectile_reset_bounds.h) maps only
+verified authored camera and world-boundary flags onto the real native
+body. With camera collision disabled it clears the semantic mask bit while
+preserving existing top and bottom fields. It is not a camera geometry
+equivalence claim and is not installed.
