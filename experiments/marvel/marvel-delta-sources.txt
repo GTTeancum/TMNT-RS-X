@@ -66,6 +66,7 @@ marvel_rusher_rider_spawn.c
 marvel_scene_identity.c
 marvel_scene_participants.c
 marvel_scene_player_view.c
+marvel_shield_charger_choice.c
 marvel_spawn_in_policy.c
 marvel_spawn_owner.c
 marvel_story_continue.c
