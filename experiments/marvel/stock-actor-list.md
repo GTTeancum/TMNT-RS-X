@@ -26,3 +26,19 @@ message links, and object identity. Failed or reentrant callbacks are
 explicitly unsupported at this stage; do not advance the scene after failure.
 Derived cleanup and actor construction still require their real class
 providers. Source-only; not compiled or executed.
+
+The list/layer bridge passes the native context to virtual actor and world
+operations; count, lookup and removal share the same mutable records. The
+bridge is an input to the existing scene scheduler, not a second actor loop.
+
+The companion cleanup port preserves the retail order for GameObject2d,
+AnimatedGameObject, Actor2d, Character, NonPlayerCharacter, Enemy, Breakable
+and Player layers. In particular virtual Disposed(true) unregisters with
+the original ID intact, after message unlink; clearing a rigid body happens
+*after* the base cleanup and actor FSM, with collision invalidation before
+owner null. An attachment detach or body destroy hook must not discard the
+still-active collision cache entry prematurely. Character components
+uninitialize in live authored order before overlay/shadow cleanup. Enemy
+releases the flying count before base cleanup; its source states/lists
+release after that cleanup. Breakable and Player preserve their different
+tails. The explicit class path does not stand in for unknown overrides.

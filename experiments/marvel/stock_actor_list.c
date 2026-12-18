@@ -79,3 +79,53 @@ bool marvel_stock_actor_list_remove_by_id(MarvelStockActorList *l,
     remove_index(l,i);
     return o->list_resized_notification(o->ctx);
 }
+
+static size_t layer_count(void *p)
+{return marvel_stock_actor_list_count(((MarvelStockActorListLayer *)p)->list);}
+static bool layer_at(void *p,size_t i,MarvelStage01Id *id)
+{return marvel_stock_actor_list_at(((MarvelStockActorListLayer *)p)->list,i,id);}
+static bool layer_remove(void *p)
+{
+    MarvelStockActorListLayer *l=p;
+    return marvel_stock_actor_list_process_removal(l->list,&l->mutations,false);
+}
+static bool layer_state(void *p,MarvelStage01Id id,MarvelStockLayerActorState *s)
+{
+    const MarvelStockLayerOps *n=&((MarvelStockActorListLayer *)p)->native;
+    return n->state(n->ctx,id,s);
+}
+static bool layer_actor(void *p,MarvelStage01Id id,MarvelStockLayerActorStep step,float dt)
+{
+    const MarvelStockLayerOps *n=&((MarvelStockActorListLayer *)p)->native;
+    return n->actor(n->ctx,id,step,dt);
+}
+#define PASS_BOOL(name) static bool name(void *p) {\
+    const MarvelStockLayerOps *n=&((MarvelStockActorListLayer *)p)->native; return n->name(n->ctx);}
+#define PASS_DT(name) static bool name(void *p,float dt) {\
+    const MarvelStockLayerOps *n=&((MarvelStockActorListLayer *)p)->native; return n->name(n->ctx,dt);}
+PASS_BOOL(has_go_list)
+PASS_BOOL(scene_present)
+PASS_BOOL(scene_is_active)
+PASS_BOOL(scene_is_ready)
+PASS_BOOL(post_visibility_bounds_tail)
+PASS_DT(layer_tick)
+PASS_DT(layer_post_tick)
+PASS_DT(layer_freeze_frame)
+#undef PASS_DT
+#undef PASS_BOOL
+
+bool marvel_stock_actor_list_layer_bind(MarvelStockActorListLayer *l,MarvelStockLayerOps *out)
+{
+    if(!l||!out||out==&l->native||!storage(l->list)||!l->mutations.removal_state||
+       !l->mutations.set_disposed||!l->mutations.uninit) return false;
+    const MarvelStockLayerOps *n=&l->native;
+    if(!n->state||!n->actor||!n->layer_tick||!n->layer_post_tick||!n->layer_freeze_frame||
+       !n->has_go_list||!n->scene_present||!n->scene_is_active||!n->scene_is_ready||
+       !n->post_visibility_bounds_tail) return false;
+    *out=(MarvelStockLayerOps){.ctx=l,.layer_tick=layer_tick,.layer_post_tick=layer_post_tick,
+        .layer_freeze_frame=layer_freeze_frame,.has_go_list=has_go_list,.scene_present=scene_present,
+        .scene_is_active=scene_is_active,.scene_is_ready=scene_is_ready,
+        .count=layer_count,.at=layer_at,.state=layer_state,.actor=layer_actor,
+        .remove_marked=layer_remove,.post_visibility_bounds_tail=post_visibility_bounds_tail};
+    return true;
+}

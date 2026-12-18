@@ -1,7 +1,8 @@
 #ifndef MARVEL_STOCK_ACTOR_LIST_H
 #define MARVEL_STOCK_ACTOR_LIST_H
 
-#include "stock_scene_registry.h" /* cooked GUID and native actor handle */
+#include "cooked_scene_read.h"
+#include "stock_game_object_layer.h"
 
 /* Stable authored/runtime row objects are owned by the provider. List indices
  * are neither actor handles nor GUIDs. A provider must retain each row across
@@ -44,4 +45,12 @@ bool marvel_stock_actor_list_process_removal(MarvelStockActorList *,
                                              const MarvelStockActorListOps *,bool remove_nonsaveable);
 bool marvel_stock_actor_list_remove_by_id(MarvelStockActorList *,
                                          const MarvelStockActorListOps *,MarvelCookedGuid,bool immediate);
+/* Uses the same retained list for Tick/PostTick/FreezeFrame. The native
+ * source owns actor state, virtual operations and platform scene clocks. */
+typedef struct MarvelStockActorListLayer {
+    MarvelStockActorList *list;
+    MarvelStockActorListOps mutations;
+    MarvelStockLayerOps native;
+} MarvelStockActorListLayer;
+bool marvel_stock_actor_list_layer_bind(MarvelStockActorListLayer *,MarvelStockLayerOps *);
 #endif
