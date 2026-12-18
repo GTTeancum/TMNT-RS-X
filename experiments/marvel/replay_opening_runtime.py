@@ -15,6 +15,8 @@ import tempfile
 
 from recover_combat import get_many, read_anim
 from pack_opening_terrain import ENTRY, build
+from normalize_opening import SCENE, actor
+from recover_bug_block import block_fields
 
 HERO=b"/Animations/Players/Spiderman/Spiderman.zpbn"
 BUG=b"/Animations/Enemies/Bug/BugRank01.zpbn"
@@ -70,6 +72,8 @@ def generate(a):
     inject_enemy=getattr(a,"inject_enemy_mismatch",False)
     short_watchdog=getattr(a,"force_ko_watchdog",False)
     enemy_first=getattr(a,"enemy_first",False)
+    continuation=getattr(a,"continue_to_row6",False) or getattr(a,"continuation_dual",False)
+    guarding=getattr(a,"guard_demo",False) or getattr(a,"guard_equal",False)
     data=json.loads(a.configuration.read_text())
     d=data["authored"]
     intro,wall,combat,block=(d[k] for k in ("intro","wall_bug","combat","camera_block"))
@@ -87,7 +91,7 @@ def generate(a):
     if not authored_damage.is_integer():
         raise ValueError("fixture requires integral ordinary damage")
     damage=bounded_u16(int(authored_damage)+int(inject))
-    assets=get_many(a.archive,[HERO,BUG,ENTRY])
+    assets=get_many(a.archive,[HERO,BUG,ENTRY]+([SCENE] if guarding else []))
     ha,_=read_anim(assets[HERO])
     ba,_=read_anim(assets[BUG])
     wall_clips=["",wall["pre_spawn_clip"],wall["post_spawn_clip"],"Jump","Jumpapex","Fall",wall["land_clip"]]
@@ -111,6 +115,53 @@ def generate(a):
     bx,by,_=map(int,block["position"])
     x,y,w,h=map(int,block["instance_zone"])
     camera="{"+",".join(map(str,(bx+x,by+y,bx+x+w,by+y+h)))+",true,true,true}"
+    more=""
+    if continuation:
+        tail=d["continuation"]
+        dialogue=tail["passive_dialogue"]
+        a4,a6=(tail["drop_bugs"][k] for k in ("4","6"))
+        records=block["rows"]
+        if (a4["actor"],a6["actor"])!=("BugTrooperMelee_001","BugTrooperMelee_004"):
+            raise ValueError("distinct initial solo drop actors are required")
+        if dialogue["row"]!=3 or any(dialogue["flags"][flag] for flag in
+                 ("block_wave_completion","takeover_camera","send_cutscene_lock","hide_bodies","pause_player_ko")):
+            raise ValueError("unknown passive row3 control or camera behavior")
+        if tuple(records[i]["tier_mask"] for i in (4,5,6))!=(1,6,1) or abs(records[4]["delay_s"]-2.5)>1e-6:
+            raise ValueError("unexpected row4/5/6 admission behavior")
+        if any(x["spawn_sequence"]["name"]!="Dropin_NoWait" or type(x["facing_right"]) is not bool
+               for x in (a4,a6)):
+            raise ValueError("invalid authored no-wait drop")
+        if a4["animations"]["fall"]!=a6["animations"]["fall"] or a4["animations"]["land"]!=a6["animations"]["land"]:
+            raise ValueError("unequal drop clip policies in shared fixture")
+        more=(
+            ",.continue_after_wall=true,.drop_camera_height=270"+
+            ",.drop_fall="+clip(ba,a4["animations"]["fall"],True)+
+            ",.drop_land="+clip(ba,a4["animations"]["land"],True)+
+            ",.drop_origin={"+vector(a4["origin"])+","+vector(a6["origin"])+"}"+
+            ",.drop_hp={"+str(bounded_u16(a4["max_hp_unscaled"]))+","+str(bounded_u16(a6["max_hp_unscaled"]))+"}"+
+            ",.drop_face_left={"+str(not a4["facing_right"]).lower()+","+str(not a6["facing_right"]).lower()+"}"+
+            ",.row4_timeout="+f(records[4]["delay_s"])+",.row6_timeout="+f(records[6]["delay_s"])+
+            ",.passive_voice_wait="+f(dialogue["wait_s"]))
+    if guarding:
+        block_frames=ba["Block"]["frames"]
+        shield=[]
+        for frame in block_frames:
+            [box]=[shape for shape,name in frame["hurt_boxes"] if name=="ShieldBox"]
+            if len(box)!=4 or any(type(x) is not int or not -500<x<500 for x in box):
+                raise ValueError("invalid authored ShieldBox")
+            shield.append("{"+",".join(map(str,box))+"}")
+        raw=assets[SCENE]
+        defs=[block_fields(actor(raw,"EnemyReadWriter",name)[-1]) for name in
+              ("BugTrooperMelee_020","BugTrooperMelee_001","BugTrooperMelee_004")]
+        gate=defs[0]
+        if any(q!=gate for q in defs[1:]) or gate["incoming_even_unblockable"] or gate["shield_block"]!=0:
+            raise ValueError("unknown guard policy in controlled opening")
+        guard_roll=".05" if getattr(a,"guard_demo",False) else format(gate["incoming_chance"],".17g")
+        opts=",".join(f(gate[k]) for k in
+                      ("duration","preventive_period","incoming_chance","preventive_chance","incoming_max_distance"))
+        more+=(",.enable_reactive_guard=true,.reactive_guard_draw="+guard_roll+
+               ",.guard={"+opts+"},.bug_guard_clip="+clip(ba,"Block",True)+
+               ",.bug_shield={"+",".join(shield)+"}")
     raw=(
         "static const OpeningRuntimeConfig private_config = {\n"+
         ".authored={"+authored+"},\n"+
@@ -131,7 +182,7 @@ def generate(a):
         ",.enemy_pick_delay=1,.enemy_cooldown_first="+f(clocks["initial_cooldown_easy_normal_hard_s"][1])+
         ",.enemy_cooldown_after="+f(clocks["cooldown_easy_normal_hard_s"][1])+",\n"+
         ".enemy_reach=74,.player_reach=8,.hero_buffer_seconds=.0835f,.hurt_hero=.37f,.hurt_bug=.66f,\n"+
-        ".freeze_hit=.10f,.push_strength=120,.push_decel=720,.intro_row_delay="+f(block["rows"][0]["delay_s"])+",.enemy_first_in_tie="+str(enemy_first).lower()+"};\n"+
+        ".freeze_hit=.10f,.push_strength=120,.push_decel=720,.intro_row_delay="+f(block["rows"][0]["delay_s"])+",.enemy_first_in_tie="+str(enemy_first).lower()+more+"};\n"+
         "static const unsigned char private_terrain[]={"+",".join(map(str,build(assets[ENTRY])))+"};\n")
     return raw
 
@@ -142,6 +193,10 @@ def main():
     p.add_argument("configuration",type=Path,help="private normalized authored opening config")
     p.add_argument("--no-input",action="store_true")
     p.add_argument("--wrong-camera",action="store_true")
+    p.add_argument("--guard-demo",action="store_true")
+    p.add_argument("--guard-equal",action="store_true")
+    p.add_argument("--continue-to-row6",action="store_true")
+    p.add_argument("--continuation-dual",action="store_true")
     p.add_argument("--sanitize",action="store_true")
     p.add_argument("--enemy-first",action="store_true",help="visit the Bug first in the controlled collision pass")
     p.add_argument("--inject-mismatch",action="store_true",help="alter hero damage to require test failure")
@@ -160,9 +215,9 @@ def main():
             if a.sanitize:
                 argv+=["-fsanitize=address,undefined"]
             argv.extend(str(here/f) for f in ("opening_runtime.c","opening_terrain.c","wall_bug_spawn.c",
-                                             "bug_ko.c","opening_runtime_test.c"))
+                                             "bug_ko.c","bug_block.c","opening_runtime_test.c"))
             subprocess.run([*argv,"-lm","-o",str(exe)],check=True)
-            subprocess.run([str(exe)]+(["--wrong-camera"] if a.wrong_camera else ["--no-input"] if a.no_input else []),check=True)
+            subprocess.run([str(exe)]+(["--guard-demo"] if a.guard_demo else ["--wrong-camera"] if a.wrong_camera else ["--no-input"] if a.no_input else ["--continuation-dual"] if a.continuation_dual else ["--continuation"] if a.continue_to_row6 else []),check=True)
         return 0
     except (ValueError,OSError,KeyError,IndexError,subprocess.CalledProcessError) as e:
         print(f"FAIL: {e}",file=sys.stderr)

@@ -8,8 +8,9 @@
 #include "single_hit.c"
 #include "enemy_range.c"
 #include "enemy_seek.c"
+#include "enemy_dropin.c"
 
-enum Phase { ACT_IDLE, ACT_STRIKE, ACT_HURT, ACT_KO };
+enum Phase { ACT_IDLE, ACT_STRIKE, ACT_HURT, ACT_KO, ACT_BLOCK };
 typedef struct Animator {
     const OpeningClip *clip;
     size_t frame;
@@ -23,23 +24,33 @@ typedef struct OpeningActor {
     enum Phase phase;
     int32_t hp;
     float freeze,hurt,floor_z,push_x,push_y;
-    bool grounded,face_left,pending_push;
+    bool grounded,face_left,pending_push,freeze_just_started;
     uint32_t attack_id,hit_ids[64];
     size_t hit_count;
 } OpeningActor;
 
+typedef struct OpeningFoe {
+    OpeningActor actor;
+    MarvelWallBug wall;
+    MarvelDropIn drop;
+    MarvelBugKo ko;
+    struct MarvelBugBlock guard_state;
+    float enemy_pick, enemy_cooldown;
+    bool active, entered, blocks, has_target, slot_held, ko_grounded, ko_bounced;
+    unsigned identity;
+} OpeningFoe;
+
 struct OpeningRuntime {
     OpeningRuntimeConfig cfg;
-    OpeningActor hero,bug;
-    MarvelWallBug wall;
-    MarvelBugKo ko;
+    OpeningActor hero;
+    OpeningFoe foe[OPENING_FOE_LIMIT];
     uint32_t tick;
     enum OpeningRow row;
     float intro_elapsed, intro_spawn_time, intro_done_time, row_timer;
-    float edge_buffer, enemy_pick, enemy_cooldown, attack_held_time;
-    bool button_was_held;
-    bool player_spawned,player_has_control, camera_owned, camera_permitted, bug_entered,
-         bug_blocks, slot_held, intro_over, ko_grounded, ko_bounced;
+    float edge_buffer, attack_held_time, dialogue_elapsed;
+    bool button_was_held, player_spawned, player_has_control, camera_owned,
+         camera_permitted, intro_over, audio_ready,
+         dialogue_active, dialogue_started, dialogue_finished;
     const char *error;
 };
 
@@ -128,31 +139,52 @@ OpeningRuntime *opening_runtime_create(const OpeningRuntimeConfig *cfg)
     for (unsigned i=0;i<6;++i)
         if (!positive(cfg->authored.intro_wait_seconds[i]))
             return NULL;
+    if (cfg->continue_after_wall &&
+        (!positive(cfg->drop_camera_height) || !positive(cfg->row4_timeout) ||
+         !positive(cfg->row6_timeout) || !positive(cfg->passive_voice_wait) ||
+         !cfg->drop_hp[0] || !cfg->drop_hp[1] ||
+         !finite_point(cfg->drop_origin[0]) || !finite_point(cfg->drop_origin[1]) ||
+         cfg->drop_origin[0].z!=0 || cfg->drop_origin[1].z!=0 ||
+         cfg->drop_origin[0].x==cfg->drop_origin[1].x ||
+         !clip_valid(&cfg->drop_fall) || !clip_valid(&cfg->drop_land)))
+        return NULL;
+    if (cfg->enable_reactive_guard &&
+        (!clip_valid(&cfg->bug_guard_clip) || !positive(cfg->guard.duration) ||
+         !positive(cfg->guard.preventive_period) || !positive(cfg->guard.incoming_chance) ||
+         !positive(cfg->guard.incoming_max_distance) || !isfinite(cfg->reactive_guard_draw) ||
+         cfg->reactive_guard_draw<0 || cfg->reactive_guard_draw>1))
+        return NULL;
     OpeningRuntime *s=calloc(1,sizeof *s);
     if (!s)
         return NULL;
     s->cfg=*cfg;
     s->row=OPENING_ROW_NONE;
     s->camera_permitted=true;
+    s->audio_ready=true;
+    for (unsigned i=0;i<OPENING_FOE_LIMIT;++i) {
+        s->foe[i].identity=i+2;
+        s->foe[i].actor.attack_id=(i+1u)<<24;
+        marvel_bug_block_reset(&s->foe[i].guard_state,&cfg->guard);
+    }
     for (unsigned i=0;i<6;++i) {
         s->intro_done_time+=cfg->authored.intro_wait_seconds[i];
         if (i<4)
             s->intro_spawn_time+=cfg->authored.intro_wait_seconds[i];
     }
     s->hero.hp=cfg->authored.player_max_hp;
-    s->bug.hp=cfg->authored.bug_max_hp;
+    s->foe[0].actor.hp=cfg->authored.bug_max_hp;
     s->hero.p=cfg->authored.player_spawn;
-    s->bug.p=cfg->authored.wall_bug_origin;
-    s->bug.face_left=!cfg->wall.facing_right;
+    s->foe[0].actor.p=cfg->authored.wall_bug_origin;
+    s->foe[0].actor.face_left=!cfg->wall.facing_right;
     s->hero.grounded=true;
     animate(&s->hero,&s->cfg.hero_idle);
-    if (!marvel_wall_bug_init(&s->wall,&s->cfg.wall) ||
-        !marvel_wall_bug_prepare(&s->wall) ||
-        !marvel_bug_ko_init(&s->ko,s->cfg.ko)){
+    if (!marvel_wall_bug_init(&s->foe[0].wall,&s->cfg.wall) ||
+        !marvel_wall_bug_prepare(&s->foe[0].wall) ||
+        !marvel_bug_ko_init(&s->foe[0].ko,s->cfg.ko)){
         free(s);
         return NULL;
     }
-    animate(&s->bug,&s->cfg.wall_clips[s->wall.clip]);
+    animate(&s->foe[0].actor,&s->cfg.wall_clips[s->foe[0].wall.clip]);
     return s;
 }
 
@@ -161,6 +193,10 @@ void opening_runtime_destroy(OpeningRuntime *s){free(s);}
 void opening_runtime_allow_camera(OpeningRuntime *s,bool permit)
 {
     if (s) s->camera_permitted=permit;
+}
+void opening_runtime_audio_ready(OpeningRuntime *s,bool ready)
+{
+    if (s) s->audio_ready=ready;
 }
 
 static OpeningVec3 mix_position(OpeningVec3 a, OpeningVec3 b, float t)
@@ -192,12 +228,65 @@ static void intro_pass(OpeningRuntime *s,bool ready)
 static void sync_wall(OpeningRuntime *s,uint32_t events)
 {
     if (events&MARVEL_WALL_EVENT_CLIP_CHANGED)
-        animate(&s->bug,&s->cfg.wall_clips[s->wall.clip]);
+        animate(&s->foe[0].actor,&s->cfg.wall_clips[s->foe[0].wall.clip]);
     if (events&(MARVEL_WALL_EVENT_LAUNCH|MARVEL_WALL_EVENT_LANDED|MARVEL_WALL_EVENT_ENTER_COMBAT)) {
-        s->bug.p=from_wall(s->wall.position);
-        s->bug.v=from_wall(s->wall.velocity);
-        s->bug.accel=from_wall(s->wall.acceleration);
-        s->bug.cap=from_wall(s->wall.max_speed);
+        s->foe[0].actor.p=from_wall(s->foe[0].wall.position);
+        s->foe[0].actor.v=from_wall(s->foe[0].wall.velocity);
+        s->foe[0].actor.accel=from_wall(s->foe[0].wall.acceleration);
+        s->foe[0].actor.cap=from_wall(s->foe[0].wall.max_speed);
+    }
+}
+
+static unsigned wave_blockers(const OpeningRuntime *s)
+{
+    unsigned count=0;
+    for (unsigned i=0;i<OPENING_FOE_LIMIT;++i)
+        count+=s->foe[i].active && s->foe[i].blocks;
+    return count;
+}
+
+static bool admit_drop(OpeningRuntime *s,unsigned index)
+{
+    if (index<1 || index>=OPENING_FOE_LIMIT || s->foe[index].active)
+        return fail(s,"duplicate or invalid drop actor");
+    OpeningFoe *b=&s->foe[index];
+    OpeningVec3 spawn=s->cfg.drop_origin[index-1];
+    float floor_z;
+    if (opening_terrain_floor(&s->cfg.terrain,s->cfg.bug_body,spawn.x,spawn.y,&floor_z)!=OPENING_GROUND_OK ||
+        fabsf(floor_z-spawn.z)>1e-5f)
+        return fail(s,"unverified Dropin_NoWait target floor");
+    if (!marvel_dropin_start(&b->drop,s->cfg.drop_camera_height,spawn.z,
+                             s->cfg.wall.gravity_z,-s->cfg.wall.gravity_max_speed) ||
+        !marvel_bug_ko_init(&b->ko,s->cfg.ko))
+        return fail(s,"drop actor refused authored activation");
+    b->active=b->blocks=true;
+    b->actor.hp=s->cfg.drop_hp[index-1];
+    b->actor.face_left=s->cfg.drop_face_left[index-1];
+    b->actor.p=(OpeningVec3){spawn.x,spawn.y,b->drop.z};
+    b->actor.floor_z=floor_z;
+    b->actor.accel.z=s->cfg.wall.gravity_z;
+    b->actor.cap.z=s->cfg.wall.gravity_max_speed;
+    animate(&b->actor,&s->cfg.drop_fall);
+    return true;
+}
+
+/* Passive dialogue is not a camera/player lock or wave blocker. Events
+ * indicate the two authored cues; this headless driver emits no audio. */
+static void dialogue_pass(OpeningRuntime *s,uint32_t *events)
+{
+    if (!s->dialogue_active || s->dialogue_finished)
+        return;
+    if (!s->dialogue_started) {
+        if (!s->audio_ready)
+            return;
+        s->dialogue_started=true;
+        *events|=OPENING_PASSIVE_VO1;
+    } else {
+        s->dialogue_elapsed+=frame_seconds;
+        if (s->dialogue_elapsed>=s->cfg.passive_voice_wait) {
+            s->dialogue_finished=true;
+            *events|=OPENING_PASSIVE_VO2;
+        }
     }
 }
 
@@ -230,18 +319,37 @@ static bool camera_wave_pass(OpeningRuntime *s,uint32_t *events)
     } else if (s->row==OPENING_ROW_CROWD) {
         s->row=OPENING_ROW_WALL_BUG;
         s->row_timer=0;
-        s->bug_blocks=true;
-        uint32_t event=marvel_wall_bug_camera_wave_start(&s->wall);
+        s->foe[0].active=true;
+        s->foe[0].blocks=true;
+        uint32_t event=marvel_wall_bug_camera_wave_start(&s->foe[0].wall);
         if (!(event&MARVEL_WALL_EVENT_LAUNCH))
             return fail(s,"camera-owned wall trigger failed");
         sync_wall(s,event);
         *events|=OPENING_ISSUED_WALL_TRIGGER;
-    } else if (s->row==OPENING_ROW_WALL_BUG && !s->bug_blocks) {
-        if (!s->ko_grounded || !s->ko_bounced)
+    } else if (s->row==OPENING_ROW_WALL_BUG && !s->foe[0].blocks) {
+        if (!s->foe[0].ko_grounded || !s->foe[0].ko_bounced)
             return fail(s,"wall row cannot clear without completed grounded KO");
         s->row=OPENING_ROW_TROUBLE;
         s->row_timer=0;
+        s->dialogue_active=s->cfg.continue_after_wall;
         *events|=OPENING_WAVE_CLEARED_BY_KO;
+    } else if (s->row==OPENING_ROW_TROUBLE && s->cfg.continue_after_wall) {
+        /* Row 3 is expressly nonblocking. Start row 4 even if the passive
+         * line has not started, while retaining its own independent clock. */
+        if (!admit_drop(s,1))
+            return false;
+        s->row=OPENING_ROW_FIRST_DROP;
+        s->row_timer=s->cfg.row4_timeout;
+        *events|=OPENING_ISSUED_FIRST_DROP;
+    } else if (s->row==OPENING_ROW_FIRST_DROP && (wave_blockers(s)==0 || s->row_timer<=0)) {
+        const bool still_alive=wave_blockers(s)!=0;
+        if (!admit_drop(s,2))
+            return false;
+        s->row=OPENING_ROW_SECOND_DROP; /* solo excludes alternate index 5 */
+        s->row_timer=s->cfg.row6_timeout;
+        *events|=OPENING_ISSUED_SECOND_DROP;
+        if (still_alive)
+            *events|=OPENING_ADVANCED_ON_TIMEOUT;
     }
     return true;
 }
@@ -321,7 +429,7 @@ static void set_idle(OpeningActor *a,const OpeningClip *idle)
 
 static bool set_strike(OpeningActor *a,const OpeningClip *light)
 {
-    if (a->attack_id==UINT32_MAX)
+    if ((a->attack_id&0xffffffu)==0xffffffu)
         return false;
     ++a->attack_id;
     a->phase=ACT_STRIKE;
@@ -376,23 +484,23 @@ static void sample_hero(OpeningRuntime *s, OpeningInput in,bool frozen)
     }
 }
 
-static bool sync_ko(OpeningRuntime *s,MarvelBugKoReply r)
+static bool sync_ko(OpeningRuntime *s,OpeningFoe *b,MarvelBugKoReply r)
 {
-    OpeningActor *a=&s->bug;
+    OpeningActor *a=&b->actor;
     if (r.events&MARVEL_BUG_KO_FALL_WATCHDOG)
         return fail(s,"fall watchdog is not a grounded KO proof");
     if (r.events&MARVEL_BUG_KO_BOUNCED) {
         if (!a->grounded || a->p.z!=a->floor_z)
             return fail(s,"KO bounced without verified floor contact");
-        s->ko_bounced=true;
+        b->ko_bounced=true;
     }
     if (r.events&MARVEL_BUG_KO_ENTER_DOWN) {
-        if (!s->ko_bounced || !a->grounded || a->p.z!=a->floor_z)
+        if (!b->ko_bounced || !a->grounded || a->p.z!=a->floor_z)
             return fail(s,"KO Down requires completed verified landing");
-        s->ko_grounded=true;
+        b->ko_grounded=true;
     }
     if (r.events&MARVEL_BUG_KO_RELEASE_RING)
-        s->slot_held=false;
+        b->slot_held=false;
     if (r.events&MARVEL_BUG_KO_LETHAL_ACCEPTED) {
         a->phase=ACT_KO;
         a->pending_push=false;
@@ -408,28 +516,66 @@ static bool sync_ko(OpeningRuntime *s,MarvelBugKoReply r)
     }
     if (r.events&MARVEL_BUG_KO_PLAY_CLIP)
         animate(a,&s->cfg.ko_clips[r.clip]);
+    if (r.events&MARVEL_BUG_KO_DESPAWN)
+        b->active=false;
     if (r.events&MARVEL_BUG_KO_WAVE_UNBLOCKED) {
-        if (!s->ko_grounded)
+        if (!b->ko_grounded)
             return fail(s,"unblock without grounded KO is not a clear");
-        s->bug_blocks=false;
+        b->blocks=false;
     }
     return true;
 }
 
-static bool tick_bug(OpeningRuntime *s,bool frozen)
+static double block_draw(void *opaque,enum MarvelBlockDrawSite site)
 {
-    OpeningActor *a=&s->bug;
+    const OpeningRuntime *s=opaque;
+    return site==MARVEL_BLOCK_DRAW_REACTIVE?s->cfg.reactive_guard_draw:1;
+}
+
+/* Stock reactive admission runs on an actual committed player attack, not
+ * on seeing the strike collide. This test pins that draw site only. */
+static void notify_player_attack(OpeningRuntime *s)
+{
+    if (!s->cfg.enable_reactive_guard)
+        return;
+    for (unsigned i=0;i<OPENING_FOE_LIMIT;++i) {
+        OpeningFoe *b=&s->foe[i];
+        OpeningActor *a=&b->actor;
+        if (!b->active || !b->entered)
+            continue;
+        enum MarvelBlockMode mode=a->phase==ACT_IDLE ?
+            (b->slot_held?MARVEL_BLOCK_SEEKING:MARVEL_BLOCK_IDLE):MARVEL_BLOCK_OTHER;
+        if (marvel_bug_block_react(&b->guard_state,&s->cfg.guard,mode,b->has_target,
+                                  true,true,true,a->p.x,a->p.y-a->p.z,s->hero.p.x,
+                                  s->hero.p.y-s->hero.p.z,block_draw,s)) {
+            a->phase=ACT_BLOCK;
+            a->v.x=a->v.y=a->v.z=0;
+            a->cap.x=a->cap.y=0;
+            a->face_left=s->hero.p.x<a->p.x;
+            animate(a,&s->cfg.bug_guard_clip);
+        }
+    }
+}
+
+static bool tick_bug(OpeningRuntime *s,OpeningFoe *b,bool frozen)
+{
+    OpeningActor *a=&b->actor;
     OpeningActor *hero=&s->hero;
-    if (!s->bug_entered)
+    if (!b->entered)
         return true;
     if (a->phase==ACT_KO) {
         MarvelBugKoSample sample={a->p.z,a->floor_z,a->v.z,a->cap.z,a->grounded,
-                                  frozen,false,s->ko.clip,a->art.finished};
-        return sync_ko(s,marvel_bug_ko_tick(&s->ko,frame_seconds,sample));
+                                  frozen,false,b->ko.clip,a->art.finished};
+        return sync_ko(s,b,marvel_bug_ko_tick(&b->ko,frame_seconds,sample));
+    }
+    if (a->phase==ACT_BLOCK) {
+        if (marvel_bug_block_tick_hold(&b->guard_state,frame_seconds))
+            set_idle(a,&s->cfg.bug_idle);
+        return true;
     }
     if (frozen)
         return true;
-    s->enemy_pick-=frame_seconds;
+    b->enemy_pick-=frame_seconds;
     if (a->phase==ACT_HURT) {
         tick_hurt_shove(a);
         a->hurt-=frame_seconds;
@@ -440,12 +586,13 @@ static bool tick_bug(OpeningRuntime *s,bool frozen)
     if (a->phase==ACT_STRIKE) {
         if (a->art.finished) {
             set_idle(a,&s->cfg.bug_idle);
-            s->enemy_cooldown=s->cfg.enemy_cooldown_after;
+            b->enemy_cooldown=s->cfg.enemy_cooldown_after;
         } else {
             return true;
         }
     }
-    if (hero->hp<=0 || !s->player_spawned) {
+    b->has_target=hero->hp>0 && s->player_spawned;
+    if (!b->has_target) {
         cap_planar(a,0,0,s->cfg.bug_speed,s->cfg.bug_accel);
         return true;
     }
@@ -463,12 +610,12 @@ static bool tick_bug(OpeningRuntime *s,bool frozen)
                                                     s->cfg.enemy_reach,s->cfg.player_reach);
     /* One active target, no contending enemy. Test config pins the ordinary
      * non-blocking, right/left close Attack1 choice when it is admissible. */
-    if (s->enemy_pick<=0 && !s->slot_held) {
-        s->slot_held=true;
-        s->enemy_pick=s->cfg.enemy_pick_delay;
+    if (b->enemy_pick<=0 && !b->slot_held) {
+        b->slot_held=true;
+        b->enemy_pick=s->cfg.enemy_pick_delay;
     }
-    if (s->slot_held && at_slot && in_range && a->grounded &&
-        s->enemy_cooldown<=0) {
+    if (b->slot_held && at_slot && in_range && a->grounded &&
+        b->enemy_cooldown<=0) {
         if (!set_strike(a,&s->cfg.bug_light))
             return fail(s,"Bug attack ID exhausted");
     } else {
@@ -495,8 +642,10 @@ static void ordinary_hurt(OpeningRuntime *s,OpeningActor *victim,
      * horizontal position with a facing tie-break. Neither pushes in Y. */
     const float dx=is_bug || delta==0 ? facing : (delta<0 ? -1.0f : 1.0f);
     victim->phase=ACT_HURT;
+    if (is_bug) victim->face_left=attacker->p.x<victim->p.x;
     victim->freeze=fmaxf(s->cfg.freeze_hit,victim->freeze);
     attacker->freeze=fmaxf(s->cfg.freeze_hit,attacker->freeze);
+    attacker->freeze_just_started=true;
     victim->hurt=is_bug?s->cfg.hurt_bug:s->cfg.hurt_hero;
     victim->v.x=victim->v.y=0;
     victim->push_x=dx*s->cfg.push_strength;
@@ -506,23 +655,37 @@ static void ordinary_hurt(OpeningRuntime *s,OpeningActor *victim,
     animate(victim,is_bug?&s->cfg.bug_hurt:&s->cfg.hero_hurt);
 }
 
-static bool attempt_attack(OpeningRuntime *s,bool bug_attack,OpeningWitness *w)
+static bool attempt_attack(OpeningRuntime *s,OpeningFoe *b,bool bug_attack,OpeningWitness *w)
 {
-    OpeningActor *a=bug_attack?&s->bug:&s->hero;
-    OpeningActor *v=bug_attack?&s->hero:&s->bug;
-    if (!s->bug_entered || !s->player_has_control || a->hp<=0 || v->hp<=0 ||
+    OpeningActor *a=bug_attack?&b->actor:&s->hero;
+    OpeningActor *v=bug_attack?&s->hero:&b->actor;
+    if (!b->active || (bug_attack && !b->entered) || !s->player_has_control || a->hp<=0 || v->hp<=0 ||
         a->phase!=ACT_STRIKE || !a->art.clip || !v->art.clip ||
-        a->art.finished || a->freeze>0)
+        a->art.finished || (a->freeze>0 && !a->freeze_just_started))
         return true;
     const OpeningBox offense=a->art.clip->attack[a->art.frame], hurt=v->art.clip->hurt[v->art.frame];
     MarvelCombatBox attacker=project_actor(a,offense,bug_attack?s->cfg.bug_strike_depth:s->cfg.hero_strike_depth,
-                                          bug_attack?2:1);
+                                          bug_attack?b->identity:1);
     MarvelCombatBox target=project_actor(v,hurt,bug_attack?s->cfg.hero_depth:s->cfg.bug_depth,
-                                        bug_attack?1:2);
-    if (!marvel_combat_overlap(attacker,target,true))
+                                        bug_attack?1:b->identity);
+    const bool body_contact=marvel_combat_overlap(attacker,target,true);
+    int shield=-1;
+    bool shield_contact=false;
+    if (!bug_attack && v->phase==ACT_BLOCK) {
+        const MarvelCombatBox guard=project_actor(v,s->cfg.bug_shield[v->art.frame],s->cfg.bug_depth,b->identity);
+        shield_contact=marvel_combat_overlap(attacker,guard,true);
+        if (shield_contact) {
+            struct MarvelShieldContact contact={1,MARVEL_SHIELD_FRONT};
+            shield=marvel_bug_block_choose_shield(&contact,1,a->p.x,!a->face_left,v->p.x,!v->face_left);
+        }
+    }
+    if (!body_contact && !shield_contact)
         return true;
+    if (!bug_attack && !b->entered)
+        return fail(s,"authored pre-combat contact needs a real spawn reaction");
+    const bool blocked=marvel_bug_block_succeeds(true,shield>=0,true,false,false,false,false,false,false);
     const int32_t before=v->hp;
-    MarvelHitVictim hv={before,false,true,v->hit_ids,v->hit_count,64};
+    MarvelHitVictim hv={before,blocked,true,v->hit_ids,v->hit_count,64};
     int32_t damage=0;
     enum MarvelHitStatus res=marvel_accept_single_hit(&hv,a->attack_id,
                           bug_attack?s->cfg.bug_damage:s->cfg.authored.light_damage,&damage);
@@ -530,15 +693,27 @@ static bool attempt_attack(OpeningRuntime *s,bool bug_attack,OpeningWitness *w)
         return fail(s,"single-hit bookkeeping refused candidate");
     v->hit_count=hv.used;
     v->hp=hv.hp;
+    if (blocked && res!=MARVEL_HIT_DUPLICATE) {
+        w->guarded_hit_mask|=1u<<(b->identity-2);
+        a->freeze=fmaxf(a->freeze,s->cfg.freeze_hit);
+        a->freeze_just_started=true;
+        v->freeze=fmaxf(v->freeze,s->cfg.freeze_hit);
+        v->v.x=(a->face_left?-1.f:1.f)*s->cfg.push_strength;
+        v->v.y=0;
+        cap_planar(v,0,0,0,s->cfg.push_decel);
+    }
     if (damage<=0)
         return true;
-    if (bug_attack)
+    if (bug_attack) {
         w->player_hit=true;
-    else
+        w->incoming_hit_mask|=1u<<(b->identity-2);
+    } else {
         w->bug_hit=true;
+        w->accepted_hit_mask|=1u<<(b->identity-2);
+    }
     if (v->hp>0) {
         if (!bug_attack && v->phase==ACT_STRIKE)
-            s->enemy_cooldown=s->cfg.enemy_cooldown_after;
+            b->enemy_cooldown=s->cfg.enemy_cooldown_after;
         ordinary_hurt(s,v,a,!bug_attack);
         return true;
     }
@@ -549,22 +724,25 @@ static bool attempt_attack(OpeningRuntime *s,bool bug_attack,OpeningWitness *w)
     /* This lethal branch is Spider Attack1; keep its authored horizontal
      * direction, independent of the victim's slight lane offset. */
     const float nx=a->face_left?-1.0f:1.0f;
-    MarvelBugKoReply effect=marvel_bug_ko_confirm_hit(&s->ko,
+    MarvelBugKoReply effect=marvel_bug_ko_confirm_hit(&b->ko,
           (MarvelBugKoHit){(unsigned)before,0,(unsigned)damage,nx,0,s->cfg.freeze_hit,true,true});
     if (!(effect.events&MARVEL_BUG_KO_LETHAL_ACCEPTED))
         return fail(s,"KO rejected confirmed lethal damage");
+    v->face_left=!a->face_left;
     a->freeze=fmaxf(a->freeze,s->cfg.freeze_hit);
-    return sync_ko(s,effect);
+    a->freeze_just_started=true;
+    return sync_ko(s,b,effect);
 }
 
-static enum OpeningPose actor_pose(const OpeningRuntime *s,bool bug)
+static enum OpeningPose actor_pose(const OpeningRuntime *s,const OpeningFoe *b)
 {
-    const OpeningActor *a=bug?&s->bug:&s->hero;
+    const OpeningActor *a=b?&b->actor:&s->hero;
     if (a->phase==ACT_STRIKE) return OPENING_POSE_ATTACK;
     if (a->phase==ACT_HURT) return OPENING_POSE_HURT;
-    if (!bug) return a->phase==ACT_KO?OPENING_POSE_DOWN:OPENING_POSE_IDLE;
+    if (a->phase==ACT_BLOCK) return OPENING_POSE_BLOCK;
+    if (!b) return a->phase==ACT_KO?OPENING_POSE_DOWN:OPENING_POSE_IDLE;
     if (a->phase==ACT_KO) {
-        switch (s->ko.clip) {
+        switch (b->ko.clip) {
         case MARVEL_BUG_KO_CLIP_ASCENDING:return OPENING_POSE_KO_ASCEND;
         case MARVEL_BUG_KO_CLIP_DESCENDING:return OPENING_POSE_KO_DESCEND;
         case MARVEL_BUG_KO_CLIP_BOUNCE:return OPENING_POSE_KO_BOUNCE;
@@ -572,8 +750,15 @@ static enum OpeningPose actor_pose(const OpeningRuntime *s,bool bug)
         default:return OPENING_POSE_IDLE;
         }
     }
-    if (s->bug_entered) return OPENING_POSE_IDLE;
-    switch (s->wall.clip) {
+    if (b->entered) return OPENING_POSE_IDLE;
+    if (b->identity!=2) {
+        switch (b->drop.phase) {
+        case MARVEL_DROP_FALL:return OPENING_POSE_JUMP_DOWN;
+        case MARVEL_DROP_LAND:return OPENING_POSE_LAND;
+        default:return OPENING_POSE_IDLE;
+        }
+    }
+    switch (b->wall.clip) {
     case MARVEL_WALL_CLIP_SPAWN_WALL:return OPENING_POSE_WALL_SPAWN;
     case MARVEL_WALL_CLIP_FALL:return OPENING_POSE_WALL_FALL;
     case MARVEL_WALL_CLIP_JUMP_UP:return OPENING_POSE_JUMP_UP;
@@ -581,6 +766,45 @@ static enum OpeningPose actor_pose(const OpeningRuntime *s,bool bug)
     case MARVEL_WALL_CLIP_JUMP_DOWN:return OPENING_POSE_JUMP_DOWN;
     case MARVEL_WALL_CLIP_LAND:return OPENING_POSE_LAND;
     default:return OPENING_POSE_IDLE;
+    }
+}
+
+static void advance_spawn(OpeningRuntime *s,OpeningFoe *b,uint32_t *events)
+{
+    OpeningActor *a=&b->actor;
+    if (!b->active || b->entered)
+        return;
+    if (b->identity==2) {
+        if (b->wall.phase==MARVEL_WALL_BUG_AIRBORNE) {
+            uint32_t step=marvel_wall_bug_after_collision(&b->wall,
+                (MarvelWallBugPhysicsSample){to_wall(a->p),to_wall(a->v),true,a->grounded,a->art.finished});
+            sync_wall(s,step);
+        } else if (b->wall.phase==MARVEL_WALL_BUG_LANDING) {
+            uint32_t finish=marvel_wall_bug_land_tick(&b->wall,a->art.finished);
+            sync_wall(s,finish);
+            if (finish&MARVEL_WALL_EVENT_ENTER_COMBAT) {
+                b->entered=true;
+                *events|=OPENING_COMBAT_ENTERED;
+            }
+        }
+    } else {
+        enum MarvelDropPhase prior=b->drop.phase;
+        b->drop.z=a->p.z;
+        b->drop.vz=a->v.z;
+        bool entered=marvel_dropin_update(&b->drop,true,a->grounded,true,a->art.finished);
+        if (prior==MARVEL_DROP_FALL && b->drop.phase==MARVEL_DROP_LAND) {
+            a->v.x=a->v.y=a->v.z=0;
+            animate(a,&s->cfg.drop_land);
+        }
+        if (entered) {
+            b->entered=true;
+            *events|=b->identity==3?OPENING_FIRST_DROP_ENTERED:OPENING_SECOND_DROP_ENTERED;
+        }
+    }
+    if (b->entered) {
+        b->enemy_cooldown=s->cfg.enemy_cooldown_first;
+        b->enemy_pick=0;
+        set_idle(a,&s->cfg.bug_idle);
     }
 }
 
@@ -602,84 +826,108 @@ bool opening_runtime_tick(OpeningRuntime *s,OpeningInput in,bool intro_ready,Ope
     *w=(OpeningWitness){0};
     ++s->tick;
     intro_pass(s,intro_ready);
+    dialogue_pass(s,&w->transitions);
     if (!camera_wave_pass(s,&w->transitions))
         return false;
 
-    bool hero_frozen=s->hero.freeze>0,bug_frozen=s->bug.freeze>0;
+    const bool hero_frozen=s->hero.freeze>0;
+    s->hero.freeze_just_started=false;
     if (!hero_frozen)
         advance_art(&s->hero,s->hero.phase==ACT_IDLE);
-    if (!bug_frozen)
-        advance_art(&s->bug,s->bug.phase==ACT_IDLE &&
-                   s->wall.phase!=MARVEL_WALL_BUG_LANDING);
+    const uint32_t prior_attack=s->hero.attack_id;
     sample_hero(s,in,hero_frozen);
-    bool previously_grounded_ko=s->ko_grounded;
-    if (s->error || !tick_bug(s,bug_frozen))
+    if (s->hero.attack_id!=prior_attack) notify_player_attack(s);
+    if (s->error)
         return false;
-    if (s->ko_grounded && !previously_grounded_ko)
-        w->transitions|=OPENING_GROUNDED_KO;
-    s->enemy_cooldown-=frame_seconds;
-    /* Stock Character ticks art/state, then its Freezable; physics and
-     * the scene's attack scan follow. Newly accepted freezes are not
-     * decremented on the hit tick. */
-    if (hero_frozen) s->hero.freeze=fmaxf(0,s->hero.freeze-frame_seconds);
-    if (bug_frozen) s->bug.freeze=fmaxf(0,s->bug.freeze-frame_seconds);
-
-    /* The nested wall state normally sees the previous collision sample:
-     * actor FSM first, then the world physics. No shortcut from the current
-     * tick's unprocessed coordinate to the Land clip. */
-    if (s->wall.phase==MARVEL_WALL_BUG_AIRBORNE) {
-        uint32_t step=marvel_wall_bug_after_collision(&s->wall,
-             (MarvelWallBugPhysicsSample){to_wall(s->bug.p),to_wall(s->bug.v),true,
-                                         s->bug.grounded,s->bug.art.finished});
-        sync_wall(s,step);
-    } else if (s->wall.phase==MARVEL_WALL_BUG_LANDING) {
-        uint32_t finish=marvel_wall_bug_land_tick(&s->wall,s->bug.art.finished);
-        sync_wall(s,finish);
-        if (finish&MARVEL_WALL_EVENT_ENTER_COMBAT) {
-            s->bug_entered=true;
-            s->enemy_cooldown=s->cfg.enemy_cooldown_first;
-            s->enemy_pick=0;
-            set_idle(&s->bug,&s->cfg.bug_idle);
-            w->transitions|=OPENING_COMBAT_ENTERED;
+    for (unsigned i=0;i<OPENING_FOE_LIMIT;++i) {
+        OpeningFoe *b=&s->foe[i];
+        OpeningActor *a=&b->actor;
+        if (!b->active && i!=0)
+            continue;
+        bool frozen=a->freeze>0;
+        a->freeze_just_started=false;
+        if (!frozen) {
+            const bool loop=a->phase==ACT_IDLE &&
+                (b->entered || (i==0 && b->wall.phase==MARVEL_WALL_BUG_WAIT_CAMERA));
+            advance_art(a,loop);
         }
+        bool prior_ko=b->ko_grounded;
+        if (!tick_bug(s,b,frozen))
+            return false;
+        if (i==0 && b->ko_grounded && !prior_ko)
+            w->transitions|=OPENING_GROUNDED_KO;
+        b->enemy_cooldown-=frame_seconds;
+        if (b->entered) marvel_bug_block_after_fsm(&b->guard_state,a->phase==ACT_KO,frame_seconds);
+        if (frozen)
+            a->freeze=fmaxf(0,a->freeze-frame_seconds);
+        advance_spawn(s,b,&w->transitions);
     }
+
+    /* Art/state first, freezable clocks then physics then live hitboxes.
+     * A new freeze created by the later collision pass keeps its full time. */
+    if (hero_frozen) s->hero.freeze=fmaxf(0,s->hero.freeze-frame_seconds);
     if (s->player_has_control && s->hero.phase!=ACT_KO && s->hero.freeze<=0 &&
         !body_step(s,&s->hero,s->cfg.hero_body,true,false))
         return false;
-    const bool wall_air=s->wall.phase==MARVEL_WALL_BUG_AIRBORNE;
-    if (wall_air || (s->bug_entered && s->bug.freeze<=0 && marvel_bug_ko_body_active(&s->ko))) {
-        if (!body_step(s,&s->bug,s->cfg.bug_body,s->bug_entered,wall_air))
-            return false;
+    for (unsigned i=0;i<OPENING_FOE_LIMIT;++i) {
+        OpeningFoe *b=&s->foe[i];
+        if (!b->active)
+            continue;
+        bool wall_air=i==0 && b->wall.phase==MARVEL_WALL_BUG_AIRBORNE;
+        bool drop_air=i>0 && b->drop.phase==MARVEL_DROP_FALL;
+        if (wall_air || drop_air ||
+            (b->entered && b->actor.freeze<=0 && marvel_bug_ko_body_active(&b->ko))) {
+            if (!body_step(s,&b->actor,s->cfg.bug_body,b->entered,wall_air||drop_air))
+                return false;
+        }
     }
-    bool first=s->cfg.enemy_first_in_tie;
-    if (!attempt_attack(s,first,w) || !attempt_attack(s,!first,w))
-        return false;
+    for (unsigned order=0;order<2;++order) {
+        bool enemy=order==0?s->cfg.enemy_first_in_tie:!s->cfg.enemy_first_in_tie;
+        for (unsigned i=0;i<OPENING_FOE_LIMIT;++i)
+            if (s->foe[i].active && !attempt_attack(s,&s->foe[i],enemy,w))
+                return false;
+    }
+
+    const OpeningFoe *first=&s->foe[0];
     w->tick=s->tick;
     w->row=s->row;
     w->camera_block_owned=s->camera_owned && s->camera_permitted;
     w->player_has_control=s->player_has_control && s->hero.phase==ACT_IDLE && s->hero.freeze<=0;
-    w->bug_is_blocking=s->bug_blocks;
-    w->bug_grounded=s->bug.grounded;
-    w->landed=s->wall.phase>=MARVEL_WALL_BUG_LANDING;
-    w->hit_frozen=s->hero.freeze>0 || s->bug.freeze>0;
-    w->bug_ko=s->bug.phase==ACT_KO;
+    w->bug_is_blocking=first->blocks;
+    w->bug_grounded=first->actor.grounded;
+    w->landed=first->wall.phase>=MARVEL_WALL_BUG_LANDING;
+    w->hit_frozen=s->hero.freeze>0 || first->actor.freeze>0;
+    w->bug_ko=first->actor.phase==ACT_KO;
     w->wave_remaining=fmaxf(0,s->row_timer);
     w->player_hp=(uint16_t)s->hero.hp;
-    w->bug_hp=(uint16_t)s->bug.hp;
-    w->blocker_count=(uint8_t)(s->bug_blocks?1:0);
-    w->ko_grounded=s->ko_grounded;
-    w->ko_bounced=s->ko_bounced;
+    w->bug_hp=(uint16_t)first->actor.hp;
+    w->blocker_count=(uint8_t)wave_blockers(s);
+    w->ko_grounded=first->ko_grounded;
+    w->ko_bounced=first->ko_bounced;
     w->hero_spawned=s->player_spawned;
-    w->bug_visible=s->ko.visible && marvel_bug_ko_body_active(&s->ko);
+    w->bug_visible=first->ko.visible && marvel_bug_ko_body_active(&first->ko);
     w->hero_face_left=s->hero.face_left;
-    w->bug_face_left=s->bug.face_left;
-    w->hero_pose=actor_pose(s,false);
-    w->bug_pose=actor_pose(s,true);
+    w->bug_face_left=first->actor.face_left;
+    w->hero_pose=actor_pose(s,NULL);
+    w->bug_pose=actor_pose(s,first);
     w->hero_attacking=s->hero.phase==ACT_STRIKE;
-    w->bug_attacking=s->bug.phase==ACT_STRIKE;
+    w->bug_attacking=first->actor.phase==ACT_STRIKE;
     w->hero_attack_frame=(uint8_t)s->hero.art.frame;
-    w->bug_attack_frame=(uint8_t)s->bug.art.frame;
+    w->bug_attack_frame=(uint8_t)first->actor.art.frame;
     w->hero=s->hero.p;
-    w->bug=s->bug.p;
+    w->bug=first->actor.p;
+    w->passive_started=s->dialogue_started;
+    w->passive_done=s->dialogue_finished;
+    for (unsigned i=0;i<OPENING_FOE_LIMIT;++i) {
+        const OpeningFoe *b=&s->foe[i];
+        const OpeningActor *a=&b->actor;
+        w->foes[i]=(OpeningFoeWitness){
+            .identity=b->identity,.position=a->p,.frame=(unsigned)a->art.frame,
+            .pose=actor_pose(s,b),.hp=(uint16_t)a->hp,.active=b->active,
+            .visible=(b->active || (i==0 && b->wall.phase==MARVEL_WALL_BUG_WAIT_CAMERA)) && b->ko.visible,
+            .blocks=b->blocks,.grounded=a->grounded,
+            .entered=b->entered,.ko_down=b->ko_grounded,.face_left=a->face_left
+        };
+    }
     return true;
 }

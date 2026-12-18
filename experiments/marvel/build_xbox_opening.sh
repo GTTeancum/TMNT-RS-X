@@ -3,10 +3,16 @@
 set -euo pipefail
 umask 077
 : "${NXDK_DIR:?Set NXDK_DIR to a prepared pinned nxdk checkout}"
-if (( $# != 2 )); then
-  printf '%s\n' 'Usage: build_xbox_opening.sh OWNED.7z PRIVATE_AUTHORED.json' >&2
+if (( $# < 2 || $# > 3 )); then
+  printf '%s\n' 'Usage: build_xbox_opening.sh OWNED.7z PRIVATE_AUTHORED.json [--continuation|--guard-demo]' >&2
   exit 2
 fi
+mode=()
+case "${3:-}" in
+    "") ;;
+    --continuation|--guard-demo) mode=("$3");;
+    *) printf 'Unknown mode: %s\n' "$3" >&2; exit 2;;
+esac
 export NXDK_DIR
 PATH="$NXDK_DIR/bin:$PATH"
 pin=848bc0e9b4cfbc07905b95acd63d7a08f82f89dc
@@ -21,7 +27,7 @@ mkdir -p "$stage/marvel"
 printf 'Private build directory: %s\n' "$work"
 # Extract borrowed collision bytes from the already verified config generator;
 # include only private authored timing/stat metadata in the binary, not pixels or grid.
-python3 -B "$src/pack_opening_live.py" config "$1" "$2" | python3 -B -c '
+python3 -B "$src/pack_opening_live.py" config "$1" "$2" "${mode[@]}" | python3 -B -c '
 from pathlib import Path
 import re, sys
 dest=Path(sys.argv[1])
@@ -35,12 +41,12 @@ if len(q)!=748 or q[:4]!=b"MVQ1": raise SystemExit("unexpected private collision
 (dest/"opening_private_config.inc").write_text(raw[:m.start()]+raw[m.end():])
 (dest/"stage/marvel/opening.mvq").write_bytes(q)
 ' "$work"
-python3 -B "$src/pack_opening_live.py" art "$1" "$2" > "$stage/marvel/opening.moa"
+python3 -B "$src/pack_opening_live.py" art "$1" "$2" "${mode[@]}" > "$stage/marvel/opening.moa"
 
 flags=(-I"$work" -I"$src" -I"$NXDK_DIR/lib/sdl/SDL2/include" -DXBOX -std=c11
        -ffunction-sections -fdata-sections -fno-fast-math -Wall -Wextra -Werror -Wno-unused-command-line-argument)
 objs=()
-for name in opening_xbox opening_runtime opening_terrain wall_bug_spawn bug_ko; do
+for name in opening_xbox opening_runtime opening_terrain wall_bug_spawn bug_ko bug_block; do
     nxdk-cc "${flags[@]}" -c "$src/$name.c" -o "$work/$name.obj"
     objs+=("$work/$name.obj")
 done

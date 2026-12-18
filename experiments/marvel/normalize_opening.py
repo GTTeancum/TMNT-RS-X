@@ -9,8 +9,8 @@ import struct
 import sys
 
 from inspect_new_york_intro import (read_cutscene, scene_position, position, INTRO,
-    CROWD, TROUBLE, P)
-from recover_combat import Reader, ParseError, markers, get_many, read_attack, first_attack
+    CROWD, TROUBLE, EMPTY, P)
+from recover_combat import Reader, ParseError, markers, get_many, read_anim, read_attack, first_attack
 from replay_ground_walk import SPIDER, CAP, SCENE, walk_fields
 from replay_new_york import camera_blocks
 
@@ -18,7 +18,14 @@ SEQUENCES = b'/SpawnSequences/SpawnSequences.zpbn'
 ATTACKS = b'/Attacks/Attacks.zpbn'
 SETTINGS = b'/Global/GameSettings.zpbn'
 BUG_TEMPLATE = b'/Actor2d/Enemy/BugTrooperMelee.zpbn'
+BUG_ANIM = b'/Animations/Enemies/Bug/BugRank01.zpbn'
 PBN_GUID = rb'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+RECORD_LAYOUT = (
+    (3, '#Camblock_Intro_Wave_9', 7, 0.0, 'CS_Passive01_SpidermanTrouble'),
+    (4, '#Camblock_Intro_Wave_1', 1, 2.5, 'BugTrooperMelee_001'),
+    (5, '#Camblock_Intro_Wave_1', 6, 1.5, 'BugTrooperMelee_001'),
+    (6, '#Camblock_Intro_Wave_0', 1, 2.5, 'BugTrooperMelee_004'),
+)
 
 
 def single(records, description):
@@ -113,7 +120,7 @@ def global_fields(buf):
             'starting_hero_hp': hp}
 
 
-def wall_sequence(raw, sequences):
+def actor_spawn_id(raw):
     ids = []
     for m in markers(raw, 'SpawnSequenceIDForListReadWriter'):
         r = Reader(raw[m.end():])
@@ -122,7 +129,10 @@ def wall_sequence(raw, sequences):
         if not re.fullmatch(PBN_GUID, gid.encode()):
             raise ParseError('bad spawn ID')
         ids.append(gid)
-    uid = single(ids, 'wall actor spawn sequence reference')
+    return single(ids, 'inline Bug spawn sequence reference')
+
+
+def sequence_candidates(sequences, uid, expected_count):
     hits = []
     for m in re.finditer(rb'\$' + re.escape(uid.encode()), sequences):
         start = sequences.rfind(b'ParisSerializer.SpawnSequenceReadWriter', 0, m.start())
@@ -130,8 +140,16 @@ def wall_sequence(raw, sequences):
             continue
         r = Reader(sequences[start - 1:])
         r.expect(P + 'SpawnSequenceReadWriter')
-        if r.u32() != 4:
+        if r.u32() != expected_count:
             continue
+        hits.append(r)
+    return hits
+
+
+def wall_sequence(raw, sequences):
+    uid = actor_spawn_id(raw)
+    hits = []
+    for r in sequence_candidates(sequences, uid, 4):
         r.expect(P + 'PlayAnimationSpawnActionReadWriter')
         pre = r.str()
         r.expect(P + 'SpawnTriggerActionReadWriter')
@@ -145,6 +163,102 @@ def wall_sequence(raw, sequences):
         hits.append(dict(pre_spawn_clip=pre, post_spawn_clip=post, horizontal_degrees=horizontal,
                          elevation_degrees=elevation, jump_speed=speed, end_at_peak=end_at_peak))
     return single(hits, 'typed BugOnWall action sequence')
+
+
+def drop_sequence(raw, sequences):
+    uid = actor_spawn_id(raw)
+    if uid != '1369f4ec-d202-43fc-a479-30e48d7fcf12':
+        raise ParseError('unexpected drop actor sequence identity')
+    r = single(sequence_candidates(sequences, uid, 2), 'typed Dropin_NoWait action sequence')
+    r.expect(P + 'SpawnTriggerActionReadWriter')
+    r.expect(P + 'FallFromDropPositionSpawnActionReadWriter')
+    r.expect(uid)
+    r.expect('Dropin_NoWait')
+    return dict(id=uid, name='Dropin_NoWait', actions=['SpawnTrigger', 'FallFromDropPosition'],
+                custom_launch_parameters=[], has_physics_override_action=False)
+
+
+def actor_animation_fields(r, raw):
+    # Actor2d fields from the post-priority/base header reader, then the
+    # CharacterReadWriter typed Idle/JumpAntic/Apex/Down/bools/Up/KO-arc run.
+    r.take(4)
+    anim_set = r.str()
+    r.take(20)
+    r.flag()
+    face = r.flag()
+    hp, ko, land = find_hp_field(raw)
+    hits = []
+    for m in markers(raw, 'AnimationIDReadWriter'):
+        a = Reader(raw[m.end():])
+        try:
+            if a.str() != 'Idle':
+                continue
+            names = []
+            for i in range(7):
+                if i == 3:
+                    for _ in range(3):
+                        a.flag()
+                a.expect(P + 'AnimationIDReadWriter')
+                names.append(a.str())
+            hits.append(names)
+        except (ValueError, struct.error):
+            continue
+    antic, apex, fall, up, kd, bounce, kd_fall = single(hits, 'inline Bug animation IDs')
+    if (antic, apex, fall, up, kd, bounce, kd_fall, land, ko) != (
+            '', 'Jumpapex', 'Fall', 'Jump', 'Kd', 'Downbounce', 'Kdfall', 'Land', 'Down'):
+        raise ParseError('unexpected inline Bug animation ID')
+    return anim_set, face, hp, dict(idle='Idle', fall=fall, land=land, jump_up=up, jump_apex=apex,
+                                    ko=ko, kd=kd, kd_bounce=bounce, kd_fall=kd_fall)
+
+
+def read_cutscene_player(r, position, starts):
+    block_wave, send_lock = r.flag(), r.flag()
+    data_path = r.str()
+    fade_music, hide_bodies, host_send_end, boss_intro, pause_ko, overlay, takeover = [r.flag() for _ in range(7)]
+    return dict(block_wave_completion=block_wave, send_cutscene_lock=send_lock,
+                takeover_camera=takeover, host_send_end=host_send_end, overlay=overlay,
+                hide_bodies=hide_bodies, fade_music_on_start=fade_music, boss_intro=boss_intro,
+                pause_player_ko=pause_ko, position=position, raw_start_active=starts, data_path=data_path)
+
+
+def trouble_dialogue(buf, row, flags):
+    casts, chapters, ready = read_cutscene(buf)
+    if casts or not ready:
+        raise ParseError('unexpected casts/readiness in passive dialogue')
+    chapter, commands = single(chapters, 'passive dialogue chapter')
+    sound_cues = ['VO/Players/Spiderman/Nar/01_DontNeedSpiderSense', 'VO/Players/Nova/Nar/01_WatchOut']
+    expected = [('PlaySFXCutsceneAction', EMPTY, False, {'sound': sound_cues[0]}),
+                ('WaitCutsceneAction', EMPTY, True, {'seconds': 3.0}),
+                ('PlaySFXCutsceneAction', EMPTY, False, {'sound': sound_cues[1]})]
+    if chapter != 'Dialogue' or commands != expected:
+        raise ParseError('unexpected passive dialogue command sequence')
+    if (flags['data_path'] != r'Cutscenes\Level01\Level01_SpidermanTrouble' or
+            flags['position'] != (480,568,0) or not flags['raw_start_active'] or
+            not flags['host_send_end'] or any(flags[k] for k in (
+                'block_wave_completion', 'send_cutscene_lock', 'takeover_camera', 'overlay',
+                'hide_bodies', 'fade_music_on_start', 'boss_intro', 'pause_player_ko'))):
+        raise ParseError('unexpected passive dialogue controller flags')
+    return dict(actor=row['known_actor'], actor_id=row['actor_id'], row=row['index'],
+                position=flags['position'], wait_until_players_ready=ready,
+                wait_s=commands[1][3]['seconds'], sound_cues=sound_cues, flags=flags,
+                actions=[{'kind': kind, 'blocking_to_cutscene': blocking, **params}
+                         for kind, _, blocking, params in commands])
+
+
+def clip_metadata(buf, names):
+    data, _ = read_anim(buf)
+    output = {}
+    for name in sorted(set(names)):
+        clip = data[name]
+        times = [frame['duration_s'] for frame in clip['frames']]
+        if not 1 <= len(times) <= 64 or any(not 0 < dt <= 4 or not math.isfinite(dt) for dt in times):
+            raise ParseError(f'invalid continuation clip duration: {name}')
+        output[name] = dict(frame_duration_s=times, cycle_on_last_frame=clip['cycle_on_last_frame'])
+    land = output['Land']
+    if not land['cycle_on_last_frame'] or len(land['frame_duration_s']) != 3 or any(
+            abs(x-y) > 1e-7 for x,y in zip(land['frame_duration_s'], (.05, .08, .05))):
+        raise ParseError('unexpected authored Land clip')
+    return output
 
 
 def bug_timers(raw):
@@ -179,7 +293,11 @@ def bounded_attack(table, source):
 
 def recover(archive):
     files = get_many(archive, (SCENE, INTRO, CROWD, TROUBLE, SPIDER, CAP,
-                                BUG_TEMPLATE, SEQUENCES, ATTACKS, SETTINGS))
+                                BUG_TEMPLATE, SEQUENCES, ATTACKS, SETTINGS, BUG_ANIM))
+    return recover_entries(files)
+
+
+def recover_entries(files):
     scene = files[SCENE]
     cs, chapters, ready = read_cutscene(files[INTRO])
     player = single([key for key, (name, _, slot) in cs.items() if name == 'Player0' and slot == 0], 'solo player cast')
@@ -229,33 +347,40 @@ def recover(archive):
     known = (('CutscenePlayerReadWriter','IntroCutscene'), ('CutscenePlayerReadWriter','CS_Level01_CrowdIntro'),
              ('EnemyReadWriter','BugTrooperMelee_020'), ('CutscenePlayerReadWriter','CS_Passive01_SpidermanTrouble'),
              ('EnemyReadWriter','BugTrooperMelee_001'), ('EnemyReadWriter','BugTrooperMelee_004'))
+    group_ids = []
     for kind, name in known:
         guid, _, _, _, _ = actor(scene, kind, name)
         group_actor[guid] = name
-    row_actor = [group_actor[single(group_members(scene, rows[i].group), f'row {i} member')] for i in range(7)]
+    if len(group_actor) != len(known):
+        raise ParseError('duplicate authored opening member identity')
+    for i in range(7):
+        group_ids.append(single(group_members(scene, rows[i].group), f'row {i} member'))
+    row_actor = [group_actor[g] for g in group_ids]
     if row_actor != [n for _,n in known[:5]] + [known[4][1], known[5][1]]:
         raise ParseError('authored wave actor mapping changed')
+    row_records = [dict(index=i, tier_mask=r.mask, delay_s=r.delay, threshold=r.threshold,
+                        start_active=r.start_active, group=r.group,
+                        known_actor=row_actor[i] if i < len(row_actor) else None,
+                        actor_id=group_ids[i] if i < len(group_ids) else None)
+                   for i,r in enumerate(rows)]
+    for i, group, mask, seconds, name in RECORD_LAYOUT:
+        if {k:v for k,v in row_records[i].items() if k!='actor_id'} != dict(
+                index=i, tier_mask=mask, delay_s=seconds, threshold=0,
+                start_active=False, group=group, known_actor=name):
+            raise ParseError(f'unexpected tier, identity or delay for opening row {i}')
     # Validate the nonblocking/Takeover bits of the three bound cutscene players.
     cutscenes = {}
     for kind, name in known:
         if kind != 'CutscenePlayerReadWriter':
             continue
-        _, _, _, r, _ = actor(scene, kind, name)
-        block_wave, send_lock = r.flag(), r.flag()
-        r.str()
-        fade_music, hide_bodies, host_send_end, boss_intro, pause_ko, overlay, takeover = [r.flag() for _ in range(7)]
-        cutscenes[name] = dict(block_wave_completion=block_wave, send_cutscene_lock=send_lock,
-                               takeover_camera=takeover, host_send_end=host_send_end, overlay=overlay)
-    bug_r.take(4)
-    anim_set = bug_r.str()
-    bug_r.take(20)
-    bug_r.flag()
-    face = bug_r.flag()
-    hp, ko, land = find_hp_field(bug_data)
+        _, xyz, starts, r, _ = actor(scene, kind, name)
+        cutscenes[name] = read_cutscene_player(r, xyz, starts)
+    anim_set, face, hp, wall_anim = actor_animation_fields(bug_r, bug_data)
     globals_ = global_fields(files[SETTINGS])
     wall = wall_sequence(bug_data, files[SEQUENCES])
     wall.update(origin=bug_pos, raw_start_active=bug_raw_start, facing_right=face,
-                actor='BugTrooperMelee_020', animation_set=anim_set, land_clip=land, ko_clip=ko)
+                actor='BugTrooperMelee_020', animation_set=anim_set, land_clip=wall_anim['land'],
+                ko_clip=wall_anim['ko'], animations=wall_anim)
     wall.update({k:globals_[k] for k in ('gravity_acceleration_setting', 'gravity_max_speed_setting','jump_peak_speed')})
     waits = [e[-1]['seconds'] for e in commands if e[2] == 'WaitCutsceneAction' and e[4]]
     if len(waits) != 6 or spawn_xyz != (272,744,0) or destination != (480,744,0):
@@ -272,6 +397,27 @@ def recover(archive):
         'heroes': {n: {'walk': walk_fields(files[k]), 'light': bounded_attack(files[ATTACKS],files[k])}
                    for n,k in (('Spider-Man',SPIDER),('Captain America',CAP))}
     }
+    dialogue = trouble_dialogue(files[TROUBLE], row_records[3], cutscenes[row_actor[3]])
+    drops = {}
+    required_clips = {wall['pre_spawn_clip'], wall['post_spawn_clip'],
+                      combat['bug_template_representative_light']['motion']}
+    for i, expected_pos, expected_facing in ((4, (624,744,0), False), (6, (416,744,0), True)):
+        name = row_actor[i]
+        ident, xyz, raw_active, r, raw = actor(scene, 'EnemyReadWriter', name)
+        asset, facing, max_hp, anim = actor_animation_fields(r, raw)
+        if (xyz != expected_pos or facing != expected_facing or not raw_active or
+                max_hp != hp or asset != anim_set or anim != wall_anim or ident != group_ids[i]):
+            raise ParseError(f'unexpected inline Bug pose/settings in continuation row {i}')
+        drops[str(i)] = dict(actor=name, actor_id=ident, row=i, origin=xyz, facing_right=facing,
+                             raw_start_active=raw_active, animation_set=asset,
+                             max_hp_unscaled=max_hp, animations=anim,
+                             spawn_sequence=drop_sequence(raw, files[SEQUENCES]))
+        required_clips.update(anim.values())
+    continuation = dict(passive_dialogue=dialogue, drop_bugs=drops,
+                        clip_metadata=clip_metadata(files[BUG_ANIM], required_clips),
+                        engine_contract=dict(drop_height_mode='absolute_logical_height_plus_offset',
+                                             drop_height_offset=20, preserve_authored_xy=True,
+                                             save_world_fall_target_before_launch=True))
     return dict(schema='marvel-opening-private-scalars/v1',
                 authored=dict(intro=dict(wait_until_players_ready=ready,
                                          player_spawn=spawn_xyz, player_intro_destination=destination,
@@ -284,16 +430,15 @@ def recover(archive):
                                                 starts_active=block_starts, delay_start_s=delay_start,
                                                 manual=manual, never_unlock=never_unlock,
                                                 trigger_mode=trigger_mode, cutscene_players=cutscenes,
-                                                rows=[dict(index=i, tier_mask=r.mask, delay_s=r.delay,
-                                                           threshold=r.threshold, start_active=r.start_active,
-                                                           known_actor=row_actor[i] if i < len(row_actor) else None)
-                                                      for i,r in enumerate(rows)]),
-                              wall_bug=wall, combat=combat),
+                                                rows=row_records),
+                              wall_bug=wall, combat=combat, continuation=continuation),
                 observations_required=['runtime timeline must not be inferred from summed waits',
                   'first tick of cutscene relinquish and player control, relative to camera ownership and wave',
                   'world collision-sampled landing XYZ, contact frame, Land completion',
                   'gravity fields are the raw retail displacement parameters, not a native signed Euler acceleration',
                   'runtime RNG stream/target/slot/candidate attack and actual launch',
+                  'actual late audio readiness and row-3/row-4 overlap timing',
+                  'logical game resolution, body samples and enemy contact are not stored as authored drop parameters',
                   'starting hero HP assumes fresh progression; saved or custom settings are not a fixture fact'])
 
 

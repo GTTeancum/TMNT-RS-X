@@ -12,133 +12,16 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { W=480, H=270, NPOSE=16, MAX_TICKS=2500 };
-typedef struct Sprite { unsigned w,h; int x,y; unsigned char *rgba; } Sprite;
-typedef struct Clip { unsigned count; Sprite frames[OPENING_CLIP_LIMIT]; } Clip;
-typedef struct Art { uint32_t ground[W*H]; Clip clips[NPOSE]; } Art;
+#ifndef OPENING_PAINT_FROM_PIPE
+#include "opening_paint.h"
+#endif
+
+enum { W=OPENING_PAINT_W,H=OPENING_PAINT_H,MAX_TICKS=2500 };
 typedef struct Keys { bool k[5],p[5], tap, stop; } Keys;
 enum { LEFT, RIGHT, UP, DOWN, ATTACK };
-static uint32_t pixels[W*H], readback[W*H];
+static uint32_t pixels[W*H],readback[W*H];
+static uint8_t owners[W*H];
 static uint64_t seen[MAX_TICKS];
-
-static uint16_t u16(const unsigned char *b)
-{
-    return (uint16_t)(b[0] | b[1] << 8);
-}
-static int s16(const unsigned char *b)
-{
-    unsigned u=u16(b);
-    return u>=32768 ? (int)u-65536 : (int)u;
-}
-static float f32(const unsigned char *b)
-{
-    uint32_t v=b[0] | (uint32_t)b[1]<<8 | (uint32_t)b[2]<<16 | (uint32_t)b[3]<<24;
-    float f;
-    memcpy(&f,&v,sizeof f);
-    return f;
-}
-static uint32_t rgba(const unsigned char *p)
-{
-    return UINT32_C(0xff000000) | (uint32_t)p[0]<<16 | (uint32_t)p[1]<<8 | p[2];
-}
-static bool exact(FILE *f, void *out, size_t n) { return fread(out,1,n,f)==n; }
-
-static void art_free(Art *a)
-{
-    if (!a) return;
-    for(unsigned c=0;c<NPOSE;++c)
-        for(unsigned j=0;j<OPENING_CLIP_LIMIT;++j) free(a->clips[c].frames[j].rgba);
-    free(a);
-}
-
-static Art *load_art(FILE *f, const OpeningRuntimeConfig *cfg)
-{
-    const OpeningClip *cc[]={&cfg->hero_idle,&cfg->hero_light,&cfg->hero_hurt,
-        &cfg->bug_idle,&cfg->bug_light,&cfg->bug_hurt,
-        &cfg->wall_clips[1],&cfg->wall_clips[2],&cfg->wall_clips[3],
-        &cfg->wall_clips[4],&cfg->wall_clips[5],&cfg->wall_clips[6],
-        &cfg->ko_clips[1],&cfg->ko_clips[2],&cfg->ko_clips[3],&cfg->ko_clips[4]};
-    unsigned char b[12], row[W*4];
-    unsigned px=0;
-    if (sizeof(float)!=4 || !exact(f,b,10) || memcmp(b,"MOA1",4) ||
-        u16(b+4)!=NPOSE || u16(b+6)!=W || u16(b+8)!=H) return NULL;
-    Art *a=calloc(1,sizeof *a);
-    if(!a) return NULL;
-    for(unsigned y=0;y<H;++y) {
-        if(!exact(f,row,sizeof row)) goto bad;
-        for(unsigned x=0;x<W;++x) {
-            if(row[x*4+3]!=255) goto bad;
-            a->ground[y*W+x]=rgba(row+x*4);
-        }
-    }
-    for(unsigned c=0;c<NPOSE;++c) {
-        if(!exact(f,b,2)) goto bad;
-        const unsigned count=u16(b);
-        if (!count || count>OPENING_CLIP_LIMIT || count!=cc[c]->count) goto bad;
-        a->clips[c].count=count;
-        for(unsigned j=0;j<count;++j) {
-            if(!exact(f,b,12)) goto bad;
-            const unsigned w=u16(b),h=u16(b+2);
-            const int x=s16(b+4),y=s16(b+6);
-            if(!w||w>256||!h||h>256||x<-256||x>256||y<-256||y>256 ||
-               f32(b+8)!=cc[c]->duration[j] || (px+=w*h)>2000000) goto bad;
-            Sprite *s=&a->clips[c].frames[j];
-            *s=(Sprite){w,h,x,y,malloc((size_t)w*h*4)};
-            if (!s->rgba || !exact(f,s->rgba,(size_t)w*h*4)) goto bad;
-        }
-    }
-    if(fgetc(f)!=EOF || ferror(f)) goto bad;
-    return a;
-bad:
-    art_free(a);
-    return NULL;
-}
-
-static uint32_t over(const unsigned char *s,uint32_t d)
-{
-    const unsigned a=s[3];
-    if(a==255) return rgba(s);
-    unsigned r=(s[0]*a+((d>>16)&255)*(255-a)+127)/255;
-    unsigned g=(s[1]*a+((d>>8)&255)*(255-a)+127)/255;
-    unsigned b=(s[2]*a+(d&255)*(255-a)+127)/255;
-    return UINT32_C(0xff000000)|(uint32_t)r<<16|(uint32_t)g<<8|b;
-}
-
-static int draw(const Art *a, bool visible, bool bug, enum OpeningPose pose,
-                unsigned frame, OpeningVec3 p, bool left, int camera_x, int camera_y)
-{
-    if (!visible) return 0;
-    const unsigned i=bug ? (unsigned)pose+3 : (unsigned)pose;
-    if (i>=NPOSE || (!bug && i>=3) || frame>=a->clips[i].count) return -1;
-    const Sprite *s=&a->clips[i].frames[frame];
-    const int x=(int)p.x-camera_x+(left ? -s->x-(int)s->w : s->x);
-    const int y=(int)(p.y-p.z)-camera_y+s->y;
-    unsigned n=0;
-    for(unsigned j=0;j<s->h;++j) {
-        const int ty=y+(int)j;
-        if ((unsigned)ty>=H) continue;
-        for(unsigned k=0;k<s->w;++k) {
-            const int tx=x+(int)k;
-            if ((unsigned)tx>=W) continue;
-            const unsigned sx=left ? s->w-1-k : k;
-            const unsigned char *q=s->rgba+4*(j*s->w+sx);
-            if(q[3]) {
-                uint32_t *d=&pixels[ty*W+tx], v=over(q,*d);
-                n+=v!=*d;
-                *d=v;
-            }
-        }
-    }
-    return (int)n;
-}
-
-static int actor(const Art *a, const OpeningWitness *w, const OpeningCameraRect *c,bool bug)
-{
-    if(!bug && w->hero_pose==OPENING_POSE_DOWN) return 0; /* No player-life presentation. */
-    return draw(a,bug?w->bug_visible:w->hero_spawned,bug,bug?w->bug_pose:w->hero_pose,
-        bug?w->bug_attack_frame:w->hero_attack_frame,bug?w->bug:w->hero,
-        bug?w->bug_face_left:w->hero_face_left,c->left,c->top);
-}
 
 static uint64_t digest(const uint32_t *b)
 {
@@ -206,11 +89,13 @@ static void poll(Keys *k,SDL_GameController **gp)
     }
 }
 
-static bool scripted(bool prev[5], const OpeningWitness *w,bool entered,bool injured)
+static bool scripted(bool prev[5], const OpeningWitness *w,bool entered,bool injured,
+                     bool continue_left,bool guard_received)
 {
     static const SDL_Keycode code[5]={SDLK_LEFT,SDLK_RIGHT,SDLK_UP,SDLK_DOWN,SDLK_x};
     bool wanted[5]={0};
-    if(entered&&injured&&w->player_has_control&&!w->hit_frozen&&w->bug_hp) {
+    if(continue_left) wanted[LEFT]=true;
+    else if(!guard_received&&entered&&injured&&w->player_has_control&&!w->hit_frozen&&w->bug_hp) {
         const float x=w->bug.x-w->hero.x,y=w->bug.y-w->hero.y;
         if(fabsf(y)>8) wanted[y>0 ? DOWN : UP]=true;
         else if(x>70) wanted[RIGHT]=true;
@@ -230,18 +115,23 @@ static bool scripted(bool prev[5], const OpeningWitness *w,bool entered,bool inj
 
 int main(int argc,char **argv)
 {
-    if(argc<2||argc>4) return fprintf(stderr,"Usage: opening-live ART [--auto] [--frames]\n"),2;
-    bool automated=false,raw=false;
+    if(argc<2||argc>5) return fprintf(stderr,"Usage: opening-live ART [--auto] [--frames] [--continuation|--guard-demo]\n"),2;
+    bool automated=false,raw=false,continuation=false,guard=false;
     for(int i=2;i<argc;++i) {
         if(!strcmp(argv[i],"--auto")) automated=true;
         else if(!strcmp(argv[i],"--frames")) raw=true;
+        else if(!strcmp(argv[i],"--continuation")) continuation=true;
+        else if(!strcmp(argv[i],"--guard-demo")) guard=true;
         else return 2;
     }
     int rc=1;
     OpeningRuntimeConfig cfg=private_config;
+    if(continuation!=cfg.continue_after_wall||guard!=cfg.enable_reactive_guard||(continuation&&guard))
+        return fprintf(stderr,"requested render mode differs from private build configuration\n"),2;
     OpeningRuntime *s=NULL;
     Art *a=NULL;
     SDL_Window *win=NULL;
+    SDL_Texture *target=NULL;
     SDL_Renderer *render=NULL;
     SDL_Texture *texture=NULL;
     SDL_GameController *gp=NULL;
@@ -264,14 +154,20 @@ int main(int argc,char **argv)
         SDL_RenderSetLogicalSize(render,W,H)) goto failed;
     /* Render exact native pixels into its own logical-size texture first so
      * display scaling cannot change readback or raw proof pixels. */
-    SDL_Texture *target=SDL_CreateTexture(render,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_TARGET,W,H);
+    target=SDL_CreateTexture(render,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_TARGET,W,H);
     if(!target||SDL_SetTextureBlendMode(target,SDL_BLENDMODE_NONE)) goto failed;
     const uint64_t base=SDL_GetPerformanceCounter(),hz=SDL_GetPerformanceFrequency();
     if(!hz) goto failed;
     OpeningWitness w={0}; Keys k={0};
-    bool prev[5]={0},down_last=false,entered=false,injured=false,cleared=false;
+    bool prev[5]={0},down_last=false,entered=false,injured=false,finished=false,first_clear=false;
+    unsigned first_drop=0,voice1=0,second_drop=0,later_attacks=0,left_ticks=0,guard_tick=0,both=0;
+    float hero_at_drop=0;
+    bool first_landed=false,second_landed=false;
+    unsigned visible[OPENING_FOE_LIMIT+2]={0};
+    if(automated&&continuation) opening_runtime_audio_ready(s,false);
     uint64_t deadline=0,roll=UINT64_C(14695981039346656037);
-    unsigned ticks=0,distinct=0,hero_frames=0,bug_frames=0,hits=0,swing_edges=0;
+    unsigned ticks=0,distinct=0,hits=0,swing_edges=0;
+    uint64_t first_hash=0;
     unsigned last_hp=cfg.authored.bug_max_hp, flags=0;
     const unsigned expected=OPENING_BLOCK_ACQUIRED|OPENING_CUTSCENE_CLEAR|OPENING_ISSUED_WALL_TRIGGER|
         OPENING_COMBAT_ENTERED|OPENING_GROUNDED_KO|OPENING_WAVE_CLEARED_BY_KO;
@@ -281,7 +177,12 @@ int main(int argc,char **argv)
         if(now<deadline){SDL_Delay(1);continue;}
         if(now-deadline>hz*4) deadline=now;
         deadline+=hz;
-        if(automated&&!scripted(prev,&w,entered,injured)) goto failed;
+        if(automated) {
+            bool left=continuation&&first_clear&&voice1&&w.row==OPENING_ROW_FIRST_DROP&&
+                w.player_has_control&&left_ticks<8;
+            if(left) ++left_ticks;
+            if(!scripted(prev,&w,entered,injured,left,guard_tick!=0)) goto failed;
+        }
         poll(&k,&gp);
         if(k.stop){rc=automated?1:0;break;}
         const bool tap=k.tap&&!down_last&&w.player_has_control;
@@ -290,17 +191,21 @@ int main(int argc,char **argv)
         OpeningInput in={(k.k[RIGHT]||k.p[RIGHT])-(k.k[LEFT]||k.p[LEFT]),
             (k.k[DOWN]||k.p[DOWN])-(k.k[UP]||k.p[UP]),tap,tap};
         swing_edges+=tap;
-        if(!cleared && !opening_runtime_tick(s,in,true,&w)) {
+        if(!finished && !opening_runtime_tick(s,in,true,&w)) {
             fprintf(stderr,"native tick %u: %s\n",ticks,opening_runtime_error(s));
             goto done;
         }
-        memcpy(pixels,a->ground,sizeof pixels);
-        bool bug_back=w.bug.y<=w.hero.y;
-        int first=actor(a,&w,&cfg.combat_camera,bug_back);
-        int second=actor(a,&w,&cfg.combat_camera,!bug_back);
-        if(first<0||second<0){fprintf(stderr,"unmapped native pose at tick %u\n",w.tick);goto done;}
-        hero_frames+=(bug_back?second:first)>0;
-        bug_frames+=(bug_back?first:second)>0;
+        if(!opening_paint_snapshot(pixels,automated?owners:NULL,a,&w,&cfg.combat_camera)) {
+            fprintf(stderr,"unmapped native actor or pose at tick %u\n",w.tick);
+            goto done;
+        }
+        unsigned count[OPENING_FOE_LIMIT+2]={0};
+        if(automated) {
+            for(unsigned pos=0;pos<W*H;++pos)
+                if(owners[pos]) ++count[owners[pos]];
+            for(unsigned id=1;id<OPENING_FOE_LIMIT+2;++id) visible[id]+=count[id]!=0;
+            if(count[3]&&count[4]) ++both;
+        }
         if(SDL_UpdateTexture(texture,NULL,pixels,W*4)||SDL_SetRenderTarget(render,target)||
            SDL_RenderCopy(render,texture,NULL,NULL)||
            SDL_RenderReadPixels(render,NULL,SDL_PIXELFORMAT_ARGB8888,readback,W*4)||
@@ -309,7 +214,7 @@ int main(int argc,char **argv)
         if(memcmp(pixels,readback,sizeof pixels)){fprintf(stderr,"SDL readback mismatch\n");goto done;}
         SDL_RenderPresent(render);
         if(raw&&fwrite(readback,sizeof readback,1,stdout)!=1){perror("raw frame");goto done;}
-        if(!cleared) {
+        if(!finished) {
             flags|=w.transitions;
             entered|=(w.transitions&OPENING_COMBAT_ENTERED)!=0;
             injured|=w.player_hit;
@@ -321,6 +226,13 @@ int main(int argc,char **argv)
                 fprintf(stderr,"native tick=%u row=%d transitions=%u hp=%u/%u poses=%d/%d camera=%d blockers=%u\n",
                         w.tick,w.row,w.transitions,w.player_hp,w.bug_hp,w.hero_pose,w.bug_pose,w.camera_block_owned,w.blocker_count);
             last_hp=w.bug_hp;
+            if(first_clear) later_attacks|=w.incoming_hit_mask;
+            if(w.guarded_hit_mask) {
+                if(!guard||guard_tick||w.guarded_hit_mask!=1||w.bug_hp!=cfg.authored.bug_max_hp||
+                   w.foes[0].pose!=OPENING_POSE_BLOCK||w.bug_hit||!w.foes[0].blocks||
+                   (automated&&!count[2])) goto done;
+                guard_tick=w.tick;
+            }
         }
         if(automated) {
             if(ticks>=MAX_TICKS){fprintf(stderr,"auto tick limit\n");goto done;}
@@ -332,21 +244,56 @@ int main(int argc,char **argv)
             roll^=sig;roll*=UINT64_C(1099511628211);
         }
         ++ticks;
-        if(w.transitions&OPENING_WAVE_CLEARED_BY_KO) {
-            cleared=true;
-            if(!automated) continue;
-            if(!entered||!injured||flags!=expected||!w.bug_ko||w.bug_hp||!w.player_hp||
-               w.row!=OPENING_ROW_TROUBLE||w.blocker_count||!w.camera_block_owned||
-               w.camera_released||hits!=5||!hero_frames||!bug_frames||distinct<10) {
-                fprintf(stderr,"incomplete SDL/native witness: flags=%u/%u hits=%u pixels=%u/%u distinct=%u\n",flags,expected,hits,hero_frames,bug_frames,distinct);
+        if(!finished && (w.transitions&OPENING_WAVE_CLEARED_BY_KO)) {
+            first_clear=true;
+            if(automated && (!entered||!injured||flags!=expected||!w.bug_ko||!w.ko_grounded||!w.ko_bounced||
+               w.bug_hp||!w.player_hp||w.row!=OPENING_ROW_TROUBLE||w.blocker_count||!w.camera_block_owned||
+               w.camera_released||hits!=5||!visible[1]||!visible[2]||distinct<10)) {
+                fprintf(stderr,"incomplete first SDL fight\n");
                 goto done;
             }
-            fprintf(stderr,"PASS: %u live SDL frames, %u unique, hero=%u bug=%u visible, %u tap edges, %u hits, rolling %016" PRIx64 ", elapsed %.3fs\n",
-                ticks,distinct,hero_frames,bug_frames,swing_edges,hits,roll,(double)(SDL_GetPerformanceCounter()-base)/(double)hz);
+            first_hash=roll;
+            if(!continuation) finished=true;
+        }
+        if(!finished && continuation && first_clear) {
+            if(w.transitions&OPENING_ISSUED_FIRST_DROP) {
+                if(w.row!=OPENING_ROW_FIRST_DROP||!w.foes[1].active||!w.foes[1].blocks||
+                   w.foes[2].active||w.foes[0].blocks) goto done;
+                first_drop=w.tick;
+                hero_at_drop=w.hero.x;
+            }
+            if(automated&&first_drop&&w.tick==first_drop+20) opening_runtime_audio_ready(s,true);
+            if(w.transitions&OPENING_PASSIVE_VO1) voice1=w.tick;
+            if(w.transitions&OPENING_FIRST_DROP_ENTERED) first_landed=w.foes[1].entered&&w.foes[1].grounded;
+            if(w.transitions&OPENING_ISSUED_SECOND_DROP) {
+                if(w.row!=OPENING_ROW_SECOND_DROP||!w.foes[2].active||!w.foes[2].blocks) goto done;
+                if(automated&&(!(w.transitions&OPENING_ADVANCED_ON_TIMEOUT)||!first_landed||!voice1||
+                    w.passive_done||w.blocker_count!=2||!w.foes[1].blocks||
+                    w.foes[1].identity==w.foes[2].identity||w.tick-first_drop<149)) goto done;
+                second_drop=w.tick;
+            }
+            if(w.transitions&OPENING_SECOND_DROP_ENTERED) second_landed=w.foes[2].entered&&w.foes[2].grounded;
+            if(automated&&second_landed&&w.passive_done&&second_drop&&both&&
+               (later_attacks&6u)==6u&&w.foes[1].active&&w.foes[2].active&&
+               w.foes[1].hp==cfg.drop_hp[0]&&w.foes[2].hp==cfg.drop_hp[1]&&
+               w.blocker_count==2&&w.camera_block_owned) {
+                if(left_ticks!=8||fabsf(w.hero.x-hero_at_drop)<1||!w.player_hp) goto done;
+                finished=true;
+            }
+        }
+        if(automated&&guard&&guard_tick&&w.tick-guard_tick>=12) {
+            if(w.foes[0].pose!=OPENING_POSE_BLOCK||!w.foes[0].blocks||!count[2]||hits||
+               w.bug_hp!=cfg.authored.bug_max_hp||w.row!=OPENING_ROW_WALL_BUG) goto done;
+            finished=true;
+        }
+        if(finished&&automated) {
+            fprintf(stderr,"PASS: %u live SDL frames, %u unique, visible hero/wall/drop1/drop2=%u/%u/%u/%u, both drops=%u, %u X edges, %u first-fight hits, later attacker mask=%x, first hash=%016" PRIx64 ", final hash=%016" PRIx64 ", elapsed %.3fs\n",
+                ticks,distinct,visible[1],visible[2],visible[3],visible[4],both,swing_edges,hits,later_attacks,
+                first_hash,roll,(double)(SDL_GetPerformanceCounter()-base)/(double)hz);
             rc=0;
             break;
         }
-        if(!automated&&!w.player_hp) cleared=true;
+        if(!automated&&!w.player_hp) finished=true;
     }
     if(raw&&fflush(stdout)) rc=1;
     goto done;
@@ -354,8 +301,9 @@ failed:
     fprintf(stderr,"SDL: %s\n",SDL_GetError());
 done:
     if(gp) SDL_GameControllerClose(gp);
+    if(target) SDL_DestroyTexture(target);
     if(texture) SDL_DestroyTexture(texture);
-    if(render) SDL_DestroyRenderer(render); /* includes target */
+    if(render) SDL_DestroyRenderer(render);
     if(win) SDL_DestroyWindow(win);
     SDL_Quit();
     opening_runtime_destroy(s);

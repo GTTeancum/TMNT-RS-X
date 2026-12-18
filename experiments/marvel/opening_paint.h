@@ -3,11 +3,12 @@
 #ifndef MARVEL_OPENING_PAINT_H
 #define MARVEL_OPENING_PAINT_H
 #include "opening_runtime.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { OPENING_PAINT_W=480, OPENING_PAINT_H=270, OPENING_PAINT_POSES=16 };
+enum { OPENING_PAINT_W=480, OPENING_PAINT_H=270, OPENING_PAINT_BASE_POSES=16, OPENING_PAINT_POSES=17 };
 typedef struct Sprite { unsigned w,h; int x,y; unsigned char *rgba; } Sprite;
 typedef struct Clip { unsigned count; Sprite frames[OPENING_CLIP_LIMIT]; } Clip;
 typedef struct Art { uint32_t ground[OPENING_PAINT_W*OPENING_PAINT_H]; Clip clips[OPENING_PAINT_POSES]; } Art;
@@ -42,17 +43,28 @@ static void art_free(Art *a)
     free(a);
 }
 
+static bool paint_timing_equal(const OpeningClip *a,const OpeningClip *b)
+{
+    if(a->count!=b->count) return false;
+    for(unsigned i=0;i<a->count;++i) if(a->duration[i]!=b->duration[i]) return false;
+    return true;
+}
+
 static Art *load_art(FILE *f, const OpeningRuntimeConfig *cfg)
 {
     const OpeningClip *cc[]={&cfg->hero_idle,&cfg->hero_light,&cfg->hero_hurt,
         &cfg->bug_idle,&cfg->bug_light,&cfg->bug_hurt,
         &cfg->wall_clips[1],&cfg->wall_clips[2],&cfg->wall_clips[3],
         &cfg->wall_clips[4],&cfg->wall_clips[5],&cfg->wall_clips[6],
-        &cfg->ko_clips[1],&cfg->ko_clips[2],&cfg->ko_clips[3],&cfg->ko_clips[4]};
+        &cfg->ko_clips[1],&cfg->ko_clips[2],&cfg->ko_clips[3],&cfg->ko_clips[4],
+        &cfg->bug_guard_clip};
+    const unsigned n=cfg->enable_reactive_guard?OPENING_PAINT_POSES:OPENING_PAINT_BASE_POSES;
+    if(cfg->continue_after_wall && (!paint_timing_equal(&cfg->drop_fall,&cfg->wall_clips[5]) ||
+        !paint_timing_equal(&cfg->drop_land,&cfg->wall_clips[6]))) return NULL;
     unsigned char b[12], row[OPENING_PAINT_W*4];
     unsigned px=0;
     if (sizeof(float)!=4 || !exact(f,b,10) || memcmp(b,"MOA1",4) ||
-        u16(b+4)!=OPENING_PAINT_POSES || u16(b+6)!=OPENING_PAINT_W || u16(b+8)!=OPENING_PAINT_H) return NULL;
+        u16(b+4)!=n || u16(b+6)!=OPENING_PAINT_W || u16(b+8)!=OPENING_PAINT_H) return NULL;
     Art *a=calloc(1,sizeof *a);
     if(!a) return NULL;
     for(unsigned y=0;y<OPENING_PAINT_H;++y) {
@@ -62,7 +74,7 @@ static Art *load_art(FILE *f, const OpeningRuntimeConfig *cfg)
             a->ground[y*OPENING_PAINT_W+x]=rgba(row+x*4);
         }
     }
-    for(unsigned c=0;c<OPENING_PAINT_POSES;++c) {
+    for(unsigned c=0;c<n;++c) {
         if(!exact(f,b,2)) goto bad;
         const unsigned count=u16(b);
         if (!count || count>OPENING_CLIP_LIMIT || count!=cc[c]->count) goto bad;
@@ -95,10 +107,13 @@ static uint32_t over(const unsigned char *s,uint32_t d)
     return UINT32_C(0xff000000)|(uint32_t)r<<16|(uint32_t)g<<8|b;
 }
 
-static int draw(uint32_t *pixels,const Art *a, bool visible, bool bug, enum OpeningPose pose,
+static int draw(uint32_t *pixels,uint8_t *owner,unsigned identity,const Art *a,
+                bool bug,enum OpeningPose pose,
                 unsigned frame, OpeningVec3 p, bool left, int camera_x, int camera_y)
 {
-    if (!visible) return 0;
+    if(!isfinite(p.x)||!isfinite(p.y)||!isfinite(p.z)||
+        fabsf(p.x)>16000||fabsf(p.y)>16000||fabsf(p.z)>16000||
+        (unsigned)pose>(unsigned)OPENING_POSE_BLOCK) return -1;
     const unsigned i=bug ? (unsigned)pose+3 : (unsigned)pose;
     if (i>=OPENING_PAINT_POSES || (!bug && i>=3) || frame>=a->clips[i].count) return -1;
     const Sprite *s=&a->clips[i].frames[frame];
@@ -115,7 +130,10 @@ static int draw(uint32_t *pixels,const Art *a, bool visible, bool bug, enum Open
             const unsigned char *q=s->rgba+4*(j*s->w+sx);
             if(q[3]) {
                 uint32_t *d=&pixels[ty*OPENING_PAINT_W+tx], v=over(q,*d);
-                n+=v!=*d;
+                if(v!=*d) {
+                    ++n;
+                    if(owner) owner[ty*OPENING_PAINT_W+tx]=(uint8_t)identity;
+                }
                 *d=v;
             }
         }
@@ -123,19 +141,52 @@ static int draw(uint32_t *pixels,const Art *a, bool visible, bool bug, enum Open
     return (int)n;
 }
 
-static int actor(uint32_t *pixels,const Art *a, const OpeningWitness *w, const OpeningCameraRect *c,bool bug)
+/* Lowest world Y draws first; stable foe identity order for equal Y and
+ * the hero draws last on a tie, preserving the opening fixture's rule.
+ * This is the fixed-crop depth policy, not the complete retail compositor. */
+typedef struct OpeningDrawActor {
+    OpeningVec3 p;
+    enum OpeningPose pose;
+    unsigned identity,frame;
+    bool face_left;
+} OpeningDrawActor;
+
+static bool opening_paint_snapshot(uint32_t *out,uint8_t *owner,const Art *a,
+                                   const OpeningWitness *w,const OpeningCameraRect *camera)
 {
-    if(!bug && w->hero_pose==OPENING_POSE_DOWN) return 0; /* No player-life presentation. */
-    return draw(pixels,a,bug?w->bug_visible:w->hero_spawned,bug,bug?w->bug_pose:w->hero_pose,
-        bug?w->bug_attack_frame:w->hero_attack_frame,bug?w->bug:w->hero,
-        bug?w->bug_face_left:w->hero_face_left,c->left,c->top);
+    OpeningDrawActor picks[OPENING_FOE_LIMIT+1];
+    unsigned n=0,ids=0;
+    for(unsigned j=0;j<OPENING_FOE_LIMIT;++j) {
+        const OpeningFoeWitness *f=&w->foes[j];
+        if(!f->visible) continue;  /* active, HP and blocking are NOT visibility */
+        if(f->identity<2||f->identity>=2+OPENING_FOE_LIMIT||
+           (ids&(1u<<f->identity))||!isfinite(f->position.y)) return false;
+        ids|=1u<<f->identity;
+        picks[n++]=(OpeningDrawActor){f->position,f->pose,f->identity,f->frame,f->face_left};
+    }
+    if(w->hero_spawned&&w->hero_pose!=OPENING_POSE_DOWN) {
+        if(!isfinite(w->hero.y)) return false;
+        picks[n++]=(OpeningDrawActor){w->hero,w->hero_pose,1,w->hero_attack_frame,w->hero_face_left};
+    }
+    for(unsigned i=1;i<n;++i) {
+        OpeningDrawActor p=picks[i];
+        unsigned j=i, key=p.identity==1?OPENING_FOE_LIMIT+2:p.identity;
+        while(j) {
+            OpeningDrawActor q=picks[j-1];
+            unsigned old=q.identity==1?OPENING_FOE_LIMIT+2:q.identity;
+            if(q.p.y<p.p.y || (q.p.y==p.p.y && old<key)) break;
+            picks[j--]=q;
+        }
+        picks[j]=p;
+    }
+    memcpy(out,a->ground,sizeof a->ground);
+    if(owner) memset(owner,0,(size_t)OPENING_PAINT_W*OPENING_PAINT_H);
+    for(unsigned i=0;i<n;++i) {
+        OpeningDrawActor p=picks[i];
+        if(draw(out,owner,p.identity,a,p.identity!=1,p.pose,p.frame,p.p,p.face_left,
+                camera->left,camera->top)<0) return false;
+    }
+    return true;
 }
 
-static bool opening_paint(uint32_t *out,const Art *a,const OpeningWitness *w,
-                          const OpeningCameraRect *camera)
-{
-    memcpy(out,a->ground,sizeof a->ground);
-    bool bug_back=w->bug.y<=w->hero.y;
-    return actor(out,a,w,camera,bug_back)>=0 && actor(out,a,w,camera,!bug_back)>=0;
-}
 #endif

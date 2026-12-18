@@ -8,7 +8,8 @@
  * This contract keeps one authoritative simulation and one tick clock. */
 enum OpeningRow {
     OPENING_ROW_NONE=-1, OPENING_ROW_INTRO=0, OPENING_ROW_CROWD=1,
-    OPENING_ROW_WALL_BUG=2, OPENING_ROW_TROUBLE=3
+    OPENING_ROW_WALL_BUG=2, OPENING_ROW_TROUBLE=3,
+    OPENING_ROW_FIRST_DROP=4, OPENING_ROW_SECOND_DROP=6
 };
 
 enum OpeningTransition {
@@ -17,7 +18,14 @@ enum OpeningTransition {
     OPENING_ISSUED_WALL_TRIGGER = 1u << 2,
     OPENING_COMBAT_ENTERED = 1u << 3,
     OPENING_WAVE_CLEARED_BY_KO = 1u << 4,
-    OPENING_GROUNDED_KO = 1u << 5
+    OPENING_GROUNDED_KO = 1u << 5,
+    OPENING_PASSIVE_VO1 = 1u << 6,
+    OPENING_PASSIVE_VO2 = 1u << 7,
+    OPENING_ISSUED_FIRST_DROP = 1u << 8,
+    OPENING_ISSUED_SECOND_DROP = 1u << 9,
+    OPENING_ADVANCED_ON_TIMEOUT = 1u << 10,
+    OPENING_FIRST_DROP_ENTERED = 1u << 11,
+    OPENING_SECOND_DROP_ENTERED = 1u << 12
 };
 
 typedef struct OpeningVec3 { float x,y,z; } OpeningVec3;
@@ -41,8 +49,17 @@ enum OpeningPose {
     OPENING_POSE_WALL_SPAWN, OPENING_POSE_WALL_FALL,
     OPENING_POSE_JUMP_UP, OPENING_POSE_JUMP_APEX, OPENING_POSE_JUMP_DOWN,
     OPENING_POSE_LAND, OPENING_POSE_KO_ASCEND, OPENING_POSE_KO_DESCEND,
-    OPENING_POSE_KO_BOUNCE, OPENING_POSE_DOWN
+    OPENING_POSE_KO_BOUNCE, OPENING_POSE_DOWN, OPENING_POSE_BLOCK
 };
+enum { OPENING_FOE_LIMIT=3 };
+typedef struct OpeningFoeWitness {
+    unsigned identity; /* 2 wall, 3 first drop, 4 second drop */
+    OpeningVec3 position;
+    unsigned frame;
+    enum OpeningPose pose;
+    uint16_t hp;
+    bool active, visible, blocks, grounded, entered, ko_down, face_left;
+} OpeningFoeWitness;
 typedef struct OpeningWitness {
     uint32_t tick;
     enum OpeningRow row;
@@ -57,6 +74,11 @@ typedef struct OpeningWitness {
     uint16_t player_hp, bug_hp;
     uint8_t blocker_count, hero_attack_frame, bug_attack_frame;
     OpeningVec3 hero, bug;
+    unsigned accepted_hit_mask; /* bit i marks a target foe actually hurt this tick */
+    unsigned guarded_hit_mask;  /* valid shield consumed an attack without HP loss */
+    unsigned incoming_hit_mask; /* bit i marks a foe that actually hurt the hero */
+    bool passive_started, passive_done;
+    OpeningFoeWitness foes[OPENING_FOE_LIMIT];
 } OpeningWitness;
 
 #endif

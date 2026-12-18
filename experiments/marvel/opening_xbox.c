@@ -109,11 +109,11 @@ int main(void)
             if (!opening_runtime_tick(s,in,started,&w))
                 stop_with(opening_runtime_error(s)?opening_runtime_error(s):"native tick failed");
             updated=true;
-            finished=(w.transitions&OPENING_WAVE_CLEARED_BY_KO)!=0 || !w.player_hp;
+            finished=(!cfg.continue_after_wall && (w.transitions&OPENING_WAVE_CLEARED_BY_KO)!=0) || !w.player_hp;
             if (finished) break;
         }
         if (updated) {
-            if (!opening_paint(picture,art,&w,&cfg.combat_camera))
+            if (!opening_paint_snapshot(picture,NULL,art,&w,&cfg.combat_camera))
                 stop_with("unmapped native opening pose");
             opening_xbox_copy(fb,picture);
             XVideoFlushFB();
