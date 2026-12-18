@@ -7,3 +7,10 @@ Exact evidence: ParisEngine StageList.SwitchToStage offset 0x51 is a generic Met
 Per unique save: call actual virtual SetLastStagePlayed(StageData) -> SaveDisabled=false -> RequestSave=true; SaveGame override also records Story marker via product profile using actual StageData.Name, and SaveBase suppresses RequestSave while disabled. Then set CurrentStageData; nonempty authored Intro (no trim, no name guess) writes a one-element CutscenesToLoad and NextContext Stage, otherwise target Stage directly. Existing exact 5-arg SwitchToContext uses duration 1.0, Black, add=false, fadeOutMusic=true. After switching, authored prologue dispatch calls RemoveLocalGuests then Disconnect(transition=false), with no host stage packet. Normal branch asks actual host role afterward; host uses real packet manager type17 with [stage,true,false] reliable, null recipient selector; nonhost notifies nothing. An offline transport may resolve this via its own stock packet route, not a synthetic return. Neither branch can claim persisted data or a loaded scene based on this result.
 
 C status REJECTED has no effects; INCOMPLETE indicates at least an effect was attempted and may already be externally visible, so never replay or roll back by default; DISPATCHED describes only the synchronous route. Context/profile owner providers and readiness are deliberately not stubbed. Scope known actual Story route, no tests, compile, boot, execution or export.
+
+The [save lease boundary](marvel-story-save-lease-boundary.md) and [decoded
+record observations](marvel-save-last-played-discriminators.md) distinguish
+these requests from actual disk commit and the existing TMNT writer. The
+verified disconnected host branch enters the original packet owner but
+writes no bytes; this does not approve a connected transport or invent a
+new save format.

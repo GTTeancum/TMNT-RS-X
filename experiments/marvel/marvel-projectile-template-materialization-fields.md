@@ -27,3 +27,10 @@ The [unapplied producer tap](marvel-pool-provenance-emitter.md) can observe
 the same typed source objects and staged physical output without altering the
 default pack. It still rejects ShotProjectile until genuine class mapping and
 runtime projectile lifecycle are independently verified.
+
+The [optional pre-adoption lease check](marvel_shot_effective_pool_lease.h)
+compares a future real effective source template to the actual selected
+native pool member, Level data row and scene/member lifetimes. It does not
+assert that comparing pointers proves source identity. Current native
+selection and adoption occur in the same call; there is no live pre-adoption
+supplier and the checker is not invoked.
