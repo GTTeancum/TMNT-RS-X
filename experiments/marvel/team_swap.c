@@ -23,6 +23,19 @@ typedef struct MarvelTeam {
     bool just_swapped;
 } MarvelTeam;
 
+/* Process the action buffer before the idle state's release test. */
+float marvel_update_swap_buffer(float timer, float dt, float duration,
+        bool pressed, bool held, bool scene_frozen, bool cutscene)
+{
+    if (cutscene)
+        return 0.0f;
+    if (!scene_frozen)
+        timer -= dt;
+    if (pressed || (held && timer > 0.0f))
+        return duration;
+    return timer;
+}
+
 enum MarvelSwapResult {
     MARVEL_SWAP_NONE,
     MARVEL_SWAP_REJECTED,
@@ -111,6 +124,12 @@ int main(void)
     t.heroes[0].actor_active = false; buffer = true;
     CHECK(marvel_ground_tap_swap(&t, &buffer, true, false, true, false, true, 7) == MARVEL_SWAP_ACCEPTED);
     CHECK(t.active == 0 && t.heroes[1].energy == 6 && t.heroes[0].hp == 80);
+    CHECK(marvel_update_swap_buffer(0.25f, 0.25f, 1.0f, false, false, false, false) == 0.0f);
+    CHECK(marvel_update_swap_buffer(0.25f, 0.5f, 1.0f, false, true, false, false) == -0.25f);
+    CHECK(marvel_update_swap_buffer(0.25f, 0.125f, 1.0f, false, true, false, false) == 1.0f);
+    CHECK(marvel_update_swap_buffer(0.0f, 0.5f, 1.0f, true, false, false, false) == 1.0f);
+    CHECK(marvel_update_swap_buffer(0.25f, 0.5f, 1.0f, false, false, true, false) == 0.25f);
+    CHECK(marvel_update_swap_buffer(0.25f, 0.0f, 1.0f, true, true, true, true) == 0.0f);
     printf("%u Marvel team swap checks passed\n", checks);
     return EXIT_SUCCESS;
 }
