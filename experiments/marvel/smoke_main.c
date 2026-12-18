@@ -1,6 +1,7 @@
 #include <hal/debug.h>
 #include <hal/video.h>
 #include <windows.h>
+int marvel_smoke_first_bug_sequence(void);
 int marvel_smoke_wave_rules(void);
 int marvel_smoke_wave_clock(void);
 int marvel_smoke_story_result(void);
@@ -16,6 +17,9 @@ struct check { const char *name; int (*run)(void); };
 int main(void)
 {
     static const struct check checks[] = {
+#ifdef MARVEL_SMOKE_FIRST_BUG
+        {"one controlled Bug sequence", marvel_smoke_first_bug_sequence}
+#else
         {"wave selection/reset", marvel_smoke_wave_rules},
         {"wave timers", marvel_smoke_wave_clock},
         {"story result", marvel_smoke_story_result},
@@ -27,6 +31,7 @@ int main(void)
         {"enemy dispatch and hurt clock", marvel_smoke_enemy_combat_gate},
         {"enemy range and slot gate", marvel_smoke_enemy_range},
         {"enemy seek and braking", marvel_smoke_enemy_seek}
+#endif
     };
     unsigned count = sizeof checks / sizeof checks[0];
     unsigned failed = 0;
