@@ -25,3 +25,11 @@ message IDs over TMNT's symbolic event bus.
 New product source stays explicitly allowlisted by future Marvel integration.
 Nothing in this change activates a Marvel profile or modifies a TMNT target.
 No test, build, replay, or proprietary material included.
+
+The explicit-seed RNG core is another confirmed reuse point:
+`source/random.c:randomSeed/randomU32/randomDouble` has the same
+624-word state transition, tempering and 2^-32 unit draw as the recovered
+Marvel Mersenne Twister. Reuse native Random storage and low-level draws.
+Retain Marvel's original session seeding and when it draws; do not assume
+TMNT's unseeded global fallback or special integer-range wrapper is
+Marvel behavior. No PRNG duplicate is listed among the product units.
