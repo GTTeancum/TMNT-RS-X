@@ -39,6 +39,7 @@ marvel_objective_trigger_adapter.c
 marvel_partner_policy.c
 marvel_player_health_reset.c
 marvel_player_teardown.c
+marvel_profile_hero_rows.c
 marvel_result_hero_unlock.c
 marvel_result_xp.c
 marvel_scene_identity.c

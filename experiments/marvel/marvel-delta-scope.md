@@ -117,3 +117,9 @@ TMNT's generic unlock scanner. On a successful result, the original
 callback updates each actual, unique registered profile before the later
 progress and XP handlers. No unlocked character is shown or saved by
 this rule itself.
+
+The [profile hero rows](marvel-profile-hero-rows.md) keep the saved
+catalog-aligned progression separate from each live participant's two
+selected bodies. The native TMNT file backend can be reused where suitable;
+its TSAV hero records are not equivalent. This adapter consumes decoded
+logical rows, not a file or a replacement save format.
