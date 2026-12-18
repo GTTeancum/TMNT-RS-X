@@ -9,3 +9,8 @@ Actual Game.exe Player.Tick +0x0260–0x038b, PlayerHealthStat.Tick +0x000c–0x
 - Combat heals are a distinct pathway, not part of this passive slice: Player.ProcessMessage has a separate typed Vampire result case and invokes Character.Heal using actual GameSettings boss-hit/enemy-defeat resources. Do not turn passive Tick into an event listener or assert full Vampire parity from this leaf.
 
 No test/build/run/playback/export/push or changes in main.
+
+[Combat rewards](marvel-arcade-vampire-reward.md) remain independent
+of the passive drain and ordinary recovery. They use the actual
+targeted recipient and its retained health, without a revive or a
+duplicate damage/score path.
