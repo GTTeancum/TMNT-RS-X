@@ -36,3 +36,31 @@ wrap at original float pi bounds, then shorten on a real Z collision. A
 source-owned lean flag modifies angular limits; the native geometry,
 input and owner decide when to apply it. Startup anchor selection,
 reversal/stop branches and rope rendering are not claimed here.
+
+The numeric Swing/Kick entry is now separate from art, sound and attack
+entry. It retains prior native speed, applies the original speed ratio and
+profile-specific height/end-radii/angle limits, and computes the true
+physical anchor and angle from the selected authored record. Both modes
+use the mirrored physical X offset; the presentation has a separate
+offset. The real Kick owner still starts the authored attack after the
+body setup and before the sound; this helper neither selects nor plays an
+attack. The separate reset/buffer, actor animation, wall/turn and stop
+control edges remain with the true product owner.
+
+The arc's directional wall/stop and reversal/lean predicates are also
+isolated. The owner first runs its pending genuine Swing/Kick input
+branches and advances its own timer/cooldown, then supplies actual
+retained camera/playfield X/Z collision. Only the authority reaches the
+collision stop decision; it reports the original hit-wall latch and a
+request to the real StopWebSwing. Turn sampling uses the character's
+physical X/Y, real collision state and controller X; it caps the existing
+timer after a reversal and reports the original lean latch. None of this
+creates a second frame clock or folds synthetic input into native code.
+
+Exit uses the original sound before the virtual common attack stop for a
+live Kick. It reads the real pending route after that callback; a handoff
+directly to Swing or Kick does not restore camera/physical settings.
+Leaving the pair restores the top camera boundary and gravity cap, uses
+the actual hit-wall latch for authored horizontal speed/auto cooldown,
+then applies the selected normal or Kick release speed and cooldown and
+sets the native deceleration override. No extra attack or sound bus.
