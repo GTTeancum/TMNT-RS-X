@@ -48,3 +48,9 @@ Important runtime ordering found while mapping the fields:
 
 Source-only; no native runtime edits, builds, tests, binary reads other
 than static assembly inspection, or pushes.
+
+The [base Enemy decision](marvel-neutral-enemy-flight-decision.md)
+applies the actual order of terrain, camera, attack, target and timers at
+the original state-owned callsites. The product Enemy kind and loaded
+actor binding still do not exist in native. Do not route it as a stock
+FootSoldier or alter the common tick.
