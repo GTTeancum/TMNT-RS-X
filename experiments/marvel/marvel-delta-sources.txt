@@ -23,6 +23,7 @@ marvel_objective_stage_bind.c
 marvel_objective_stage_restore.c
 marvel_objective_trigger_adapter.c
 marvel_partner_policy.c
+marvel_player_health_reset.c
 marvel_player_teardown.c
 marvel_result_xp.c
 marvel_scene_identity.c
