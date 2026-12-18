@@ -1,4 +1,4 @@
-"""Build a bounded Intro-local collision sidecar from an owned MCI archive."""
+"""Build a bounded New York collision sidecar from an owned MCI archive."""
 
 import argparse
 import os
@@ -12,6 +12,7 @@ CELL = 8
 X, Y, COLS, ROWS = 320, 720, 61, 12
 FULL_COLS = 66
 KO_COLS = 80
+ROUTE_COLS = 110
 HEADER = struct.Struct("<4s6H")
 
 # Collision masks verified in this revision's ParisEngine FieldRVA:
@@ -20,10 +21,17 @@ HEADER = struct.Struct("<4s6H")
 TAGS = {0: 0, 4: 1, 5: 2}
 
 
-def build(data, *, full_block=False, ko_corridor=False):
-    if full_block and ko_corridor:
+def build(data, *, full_block=False, ko_corridor=False, next_route=False):
+    if sum((full_block, ko_corridor, next_route)) > 1:
         raise ParseError("choose one explicit extended terrain profile")
-    cols = KO_COLS if ko_corridor else FULL_COLS if full_block else COLS
+    if next_route:
+        cols, magic = ROUTE_COLS, b"MVQ4"
+    elif ko_corridor:
+        cols, magic = KO_COLS, b"MVQ3"
+    elif full_block:
+        cols, magic = FULL_COLS, b"MVQ2"
+    else:
+        cols, magic = COLS, b"MVQ1"
     r = Reader(data)
     r.expect("Paris.Engine.Graphics.Playfield.PlayfieldReadWriter")
     if (r.u32(), r.flag(), r.flag(), r.unpack("<h")) != (3, False, True, 3):
@@ -51,8 +59,7 @@ def build(data, *, full_block=False, ko_corridor=False):
             cells.append(TAGS[tile])
     # A flat adapter is allowed to stand only on this verified authored shape.
     if cells != b"\x02" * cols + b"\x01" * (cols * (ROWS - 1)):
-        raise ParseError("collision area differs from the verified flat Intro corridor")
-    magic = b"MVQ3" if ko_corridor else b"MVQ2" if full_block else b"MVQ1"
+        raise ParseError("collision area differs from the verified flat New York corridor")
     return HEADER.pack(magic, X, Y, cols, ROWS, CELL, 0) + cells
 
 
@@ -63,6 +70,7 @@ def main():
     profile = ap.add_mutually_exclusive_group()
     profile.add_argument("--full-block", action="store_true", help="select the validated 66x12 MVQ2 crop")
     profile.add_argument("--ko-corridor", action="store_true", help="select the validated 80x12 MVQ3 crop")
+    profile.add_argument("--next-route", action="store_true", help="select the validated 110x12 MVQ4 route crop")
     args = ap.parse_args()
     try:
         parent = args.private_sidecar.parent.resolve(strict=True)
@@ -70,7 +78,7 @@ def main():
                for q in (parent, *parent.parents)):
             raise ValueError("output must stay outside Git worktrees")
         result = build(get_many(args.archive, [ENTRY])[ENTRY],
-                       full_block=args.full_block, ko_corridor=args.ko_corridor)
+                       full_block=args.full_block, ko_corridor=args.ko_corridor, next_route=args.next_route)
         fd = os.open(parent / args.private_sidecar.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(result)

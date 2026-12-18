@@ -1,4 +1,4 @@
-"""Recover private fixed-camera pixels for the first New York fixture.
+"""Recover private Ground01 pixels for the opening New York fixtures.
 
 This does not reproduce retail camera motion or the full stage compositor.
 The output is owner-supplied game art. Never commit or redistribute it.
@@ -65,7 +65,13 @@ def first_camera(scene):
     return found[0]
 
 
-def recover(archive):
+def recover_region(archive, bounds=None):
+    """Owner-file world rectangle, not a flattened retail compositor.
+
+    None retains the original fixed-camera default. The positive rectangle
+    must be fully backed by the same opaque, untransformed Ground01 node
+    in both layers; missing pixels are not padded or composed synthetically.
+    """
     scenes = get_many(archive, [SCENE, ART])
     ground = first_ground(scenes[ART])
     if ground != first_ground(scenes[SCENE]):
@@ -74,17 +80,34 @@ def recover(archive):
             or any(ground["parallax"]) or ground["rotation"] or any(ground["flips"])
             or ground["rgba"] != (255, 255, 255, 255) or ground["xyz"][2]):
         raise ParseError("unexpected static ground transform")
-    camera = first_camera(scenes[SCENE])
-    if camera[2]:
-        raise ParseError("expected a flat fixed-camera anchor")
+    gx, gy, _ = ground["xyz"]
+    if not gx.is_integer() or not gy.is_integer():
+        raise ParseError("unexpected fractional ground anchor")
+    if bounds is None:
+        cx, cy, cz = first_camera(scenes[SCENE])
+        if cz or not cx.is_integer() or not cy.is_integer():
+            raise ParseError("expected a flat integer fixed-camera anchor")
+        world_x, world_y, width, height = int(cx), int(cy), W, H
+    else:
+        if len(bounds)!=4 or any(type(v) is not int for v in bounds):
+            raise ParseError("expected four integer world bounds")
+        world_x, world_y, right, bottom = bounds
+        width, height = right-world_x, bottom-world_y
+        if not 0<width<=2048 or not 0<height<=1024:
+            raise ParseError("unsupported ground viewport size")
     key = ("/Content/" + ground["path"].replace("\\", "/") + ".zxnb").encode()
     tex = read_zxnb_entries(archive, {key})[key]
-    x = int(camera[0] - ground["xyz"][0])
-    y = int(camera[1] - ground["xyz"][1])
-    w, h, raw = crop_rgba(tex, (x, y, W, H), None, 0)
+    x, y = world_x-int(gx), world_y-int(gy)
+    if x<0 or y<0 or x+width>tex[0] or y+height>tex[1]:
+        raise ParseError("requested rectangle leaves Ground01")
+    w, h, raw = crop_rgba(tex, (x, y, width, height), None, 0)
     if set(raw[3::4]) != {255}:
-        raise ParseError("first encounter ground crop is not fully opaque")
-    return w, h, raw
+        raise ParseError("requested Ground01 rectangle is not fully opaque")
+    return w,h,raw
+
+
+def recover(archive):
+    return recover_region(archive)
 
 
 def main():

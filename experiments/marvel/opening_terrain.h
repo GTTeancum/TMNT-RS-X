@@ -6,13 +6,14 @@
 #include <stdint.h>
 #include "opening_scene.h"
 
-/* Intro-local collision layer, not a general ParisEngine playfield. */
+/* Bounded New York collision layer, not a general ParisEngine playfield. */
 enum {
     OPENING_TERRAIN_X = 320,
     OPENING_TERRAIN_Y = 720,
     OPENING_TERRAIN_COLS = 61,  /* MVQ1 / legacy source crop */
     OPENING_TERRAIN_FULL_COLS = 66, /* MVQ2 / through x=848 (exclusive) */
     OPENING_TERRAIN_KO_COLS = 80, /* MVQ3 / through x=960 (exclusive) */
+    OPENING_TERRAIN_ROUTE_COLS = 110, /* MVQ4 / through x=1200 (exclusive) */
     OPENING_TERRAIN_ROWS = 12,
     OPENING_TERRAIN_SCALE = 8,
     OPENING_TERRAIN_HEADER_SIZE = 16,
@@ -22,12 +23,14 @@ enum {
                                      OPENING_TERRAIN_FULL_COLS * OPENING_TERRAIN_ROWS,
     OPENING_TERRAIN_KO_FILE_SIZE = OPENING_TERRAIN_HEADER_SIZE +
                                    OPENING_TERRAIN_KO_COLS * OPENING_TERRAIN_ROWS,
-    OPENING_TERRAIN_MAX_FILE_SIZE = OPENING_TERRAIN_KO_FILE_SIZE
+    OPENING_TERRAIN_ROUTE_FILE_SIZE = OPENING_TERRAIN_HEADER_SIZE +
+                                      OPENING_TERRAIN_ROUTE_COLS * OPENING_TERRAIN_ROWS,
+    OPENING_TERRAIN_MAX_FILE_SIZE = OPENING_TERRAIN_ROUTE_FILE_SIZE
 };
 
 typedef struct OpeningTerrain {
     const uint8_t *cells;   /* Validated borrowed bytes; keep backing buffer alive. */
-    uint16_t cols;           /* Validated row stride, 61/66/80; zero on decode failure. */
+    uint16_t cols;           /* Validated row stride, 61/66/80/110; zero on decode failure. */
 } OpeningTerrain;
 
 typedef struct OpeningBody {

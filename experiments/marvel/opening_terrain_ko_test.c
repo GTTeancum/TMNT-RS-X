@@ -19,7 +19,8 @@ int main(void)
 {
     uint8_t old[OPENING_TERRAIN_FILE_SIZE], full[OPENING_TERRAIN_FULL_FILE_SIZE+1];
     uint8_t wide[OPENING_TERRAIN_KO_FILE_SIZE+1];
-    OpeningTerrain small,big,ko,tmp;
+    uint8_t route[OPENING_TERRAIN_ROUTE_FILE_SIZE+1];
+    OpeningTerrain small,big,ko,path,tmp;
     const OpeningBody bug={-16,-8,32,16}, point={0,0,1,1};
     const OpeningCameraRect camera={320,535,800,805,true,true,true};
     const OpeningCameraRect passive={320,535,800,805,false,true,true};
@@ -29,6 +30,7 @@ int main(void)
     sidecar(old,OPENING_TERRAIN_COLS,'1');
     sidecar(full,OPENING_TERRAIN_FULL_COLS,'2');
     sidecar(wide,OPENING_TERRAIN_KO_COLS,'3');
+    sidecar(route,OPENING_TERRAIN_ROUTE_COLS,'4');
 
     CHECK(opening_terrain_decode(&small,old,sizeof old));
     CHECK(small.cols==61 && small.cells==old+16);
@@ -90,7 +92,7 @@ int main(void)
     CHECK(opening_terrain_decode(&tmp,full,sizeof full-1));
 
     CHECK(opening_terrain_decode(&ko,wide,sizeof wide-1));
-    CHECK(ko.cols==80 && ko.cells==wide+16 && OPENING_TERRAIN_MAX_FILE_SIZE==976);
+    CHECK(ko.cols==80 && ko.cells==wide+16 && OPENING_TERRAIN_KO_FILE_SIZE==976);
     floor=-9;
     CHECK(opening_terrain_floor(&big,bug,859.200f,752.640f,&floor)==OPENING_GROUND_OUTSIDE && floor==-9);
     CHECK(opening_terrain_floor(&ko,bug,859.200f,752.640f,&floor)==OPENING_GROUND_OK && floor==0);
@@ -121,6 +123,27 @@ int main(void)
     CHECK(opening_terrain_floor(&tmp,point,320,728,NULL)==OPENING_GROUND_SOLID);
     old[16+61]=4;
     CHECK(!opening_terrain_decode(&tmp,old,sizeof old));
+    CHECK(opening_terrain_decode(&path,route,sizeof route-1));
+    CHECK(path.cols==110 && OPENING_TERRAIN_MAX_FILE_SIZE==1336);
+    CHECK(opening_terrain_floor(&ko,bug,1110,784,NULL)==OPENING_GROUND_OUTSIDE);
+    CHECK(opening_terrain_floor(&path,bug,1110,784,NULL)==OPENING_GROUND_OK);
+    CHECK(opening_terrain_floor(&path,bug,1184,808,NULL)==OPENING_GROUND_OK);
+    CHECK(opening_terrain_floor(&path,bug,1185,808,NULL)==OPENING_GROUND_OUTSIDE);
+    CHECK(opening_terrain_floor(&path,bug,1184,809,NULL)==OPENING_GROUND_OUTSIDE);
+    CHECK(opening_terrain_floor(&path,point,1199,727,NULL)==OPENING_GROUND_SOLID);
+    CHECK(opening_terrain_floor(&path,point,1199,728,NULL)==OPENING_GROUND_OK);
+    CHECK(!opening_terrain_decode(&tmp,route,sizeof route));
+    CHECK(!opening_terrain_decode(&tmp,route,sizeof route-2));
+    route[16+109]=1;
+    CHECK(!opening_terrain_decode(&tmp,route,sizeof route-1));
+    route[16+109]=2;
+    route[sizeof route-2]=0;
+    CHECK(!opening_terrain_decode(&tmp,route,sizeof route-1));
+    route[sizeof route-2]=1;
+    route[3]='3';
+    CHECK(!opening_terrain_decode(&tmp,route,sizeof route-1));
+    route[3]='4';
+    CHECK(opening_terrain_decode(&tmp,route,sizeof route-1));
     printf("PASS: %u legacy/full terrain decoder, sweep, camera and support checks.\n",checks);
     return 0;
 }

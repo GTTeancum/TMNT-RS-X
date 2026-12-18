@@ -1,0 +1,39 @@
+# New York: handoff from Intro to CamBlock_01
+
+This is a source-backed camera gate and expanded owned-file residency, not a
+playable second fight. Camera movement, encounter actions and wave occupancy
+must connect in the same runtime before a two-encounter claim.
+
+- The waypoint segment is horizontal from (560,672) to (5400,672).
+  The first block after Intro in waypoint order is CamBlock_01, a default
+  full-view rectangle from (570,536) to (1050,806).
+- The Intro wave object runs before the camera. The camera can see its Done in
+  that same layer pass, updates the group target while ownership still exists,
+  then releases and returns without requesting the next block. The older
+  bounded intro fixture reports its camera observer on the following tick;
+  the fixture timing is not evidence for exact retail frame ordering.
+- CamBlock_01 requires camera path ratio strictly above 0.03479339555
+  (near x=728.4), not a check of player X. It then separately waits until the
+  active camera reaches the activation inset or the exact midpoint ratio
+  (near x=810). Mode flags, authority and lock ownership matter at different
+  steps. The gate takes actual camera state; there is no synthetic pan.
+- MVQ4 optionally validates the undistorted 110×12 collision crop from x=320
+  through x<1200 and y=720 through y<816. Underlying shape is one wall row
+  followed by flat floor; unknown tile/effect and out-of-bounds reject. The
+  three narrower profiles remain byte-compatible. Do not generalize this
+  rectangular flat adapter to the rest of the level.
+- The Ground01 recovery accepts an explicit world rectangle and refuses
+  unsupported transparency, transforms, or bounds. Both combat views share
+  one opaque source rectangle; recovery does not include the full camera or
+  retail parallax compositor.
+
+```sh
+cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+  camera_handoff.c camera_handoff_test.c -lm -o /tmp/mci-camera-handoff-check
+/tmp/mci-camera-handoff-check
+python3 -B pack_opening_terrain.py OWNED.7z /tmp/new-private.mvq --next-route
+```
+
+Keep all owner-derived outputs out of Git. A solo run-in, its authored
+spawn attack, the prop/blocking dialogue behavior and the full second clear
+are not yet implemented and tested end to end.

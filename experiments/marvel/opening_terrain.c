@@ -25,6 +25,7 @@ bool opening_terrain_decode(OpeningTerrain *out, const uint8_t *data, size_t siz
     case '1': cols=OPENING_TERRAIN_COLS; break;
     case '2': cols=OPENING_TERRAIN_FULL_COLS; break;
     case '3': cols=OPENING_TERRAIN_KO_COLS; break;
+    case '4': cols=OPENING_TERRAIN_ROUTE_COLS; break;
     default: return false;
     }
     n = (size_t)cols * OPENING_TERRAIN_ROWS;
@@ -69,7 +70,7 @@ static OpeningGroundResult flat_footprint(const OpeningTerrain *terrain,
     if (!terrain || !terrain->cells) return OPENING_GROUND_INVALID;
     cols = terrain->cols;
     if (cols != OPENING_TERRAIN_COLS && cols != OPENING_TERRAIN_FULL_COLS &&
-        cols != OPENING_TERRAIN_KO_COLS)
+        cols != OPENING_TERRAIN_KO_COLS && cols != OPENING_TERRAIN_ROUTE_COLS)
         return OPENING_GROUND_INVALID;
     r.l -= OPENING_TERRAIN_X;
     r.r -= OPENING_TERRAIN_X;

@@ -267,7 +267,7 @@ static unsigned wave_blockers(const OpeningRuntime *s)
 
 static bool admit_drop(OpeningRuntime *s,unsigned index)
 {
-    if (index<1 || index>=OPENING_FOE_LIMIT || s->foe[index].active)
+    if (index<1 || index>2 || s->foe[index].active)
         return fail(s,"duplicate or invalid drop actor");
     OpeningFoe *b=&s->foe[index];
     OpeningVec3 spawn=s->cfg.drop_origin[index-1];
