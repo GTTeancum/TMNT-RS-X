@@ -115,7 +115,7 @@ bool marvel_stock_apply_confirmed_contact(const MarvelStockIngressOps *o,MarvelS
         !isfinite(e)||(double)e<INT32_MIN||(double)e>INT32_MAX||
         !o->current_attack_invincible||!o->current_attack_invincible(o->ctx,&invincible))
         return false;
-    if (invincible||((int32_t)e>0&&(d.properties&2u)&&!(d.properties&1u)))
+    if (invincible||!(((int32_t)e>0&&!(d.properties&2u))||(d.properties&1u)))
         return outcome(o,a,r,path,MARVEL_INGRESS_UNAFFECTED);
     if (!o->effective_damage(o->ctx,a.damage,&e)||!isfinite(e)||
         (e>0.0f&&(!o->register_hit||!o->register_hit(o->ctx))))
