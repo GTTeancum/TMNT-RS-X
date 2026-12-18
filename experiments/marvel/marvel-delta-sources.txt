@@ -17,10 +17,12 @@ marvel_native_spawn_binding.c
 marvel_native_spawn_ops.c
 marvel_objective_attack_match.c
 marvel_objective_event_adapter.c
+marvel_objective_stage_bind.c
 marvel_objective_trigger_adapter.c
 marvel_partner_policy.c
 marvel_player_teardown.c
 marvel_result_xp.c
+marvel_scene_identity.c
 marvel_scene_participants.c
 marvel_spawn_in_policy.c
 marvel_spawn_owner.c
