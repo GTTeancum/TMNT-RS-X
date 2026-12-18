@@ -1,0 +1,290 @@
+--- a/cooked_stage01_roles.h
++++ b/cooked_stage01_roles.h
+@@ -57,4 +57,27 @@
+ bool marvel_cooked_stage01_role_read(MarvelCookedReader *, MarvelCookedStageType,
+                                      MarvelCookedRoleFieldFn, void *);
+ 
++/* Standalone prep only. Scene role dispatch intentionally does not use these. */
++typedef enum {
++    MARVEL_MOTION_PREP_UNSUPPORTED = 0,
++    MARVEL_MOTION_PREP_SHOT,
++    MARVEL_MOTION_PREP_SPIN_AND_SHOOT,
++    MARVEL_MOTION_PREP_SENTINEL
++} MarvelProjectileMotionPrepRole;
++
++enum {
++    MARVEL_MOTION_PREP_ANIM_COUNT = 7,
++    MARVEL_MOTION_PREP_ACTOR_COUNT = 3,
++    MARVEL_MOTION_PREP_PROJECTILE_COUNT = 88,
++    MARVEL_MOTION_PREP_SHOT_COUNT = 28,
++    MARVEL_MOTION_PREP_COMMON_COUNT = 7 + 3 + 88 + 28,
++    MARVEL_MOTION_PREP_SPIN_COUNT = 8,
++    MARVEL_MOTION_PREP_SENTINEL_COUNT = 11
++};
++
++MarvelProjectileMotionPrepRole marvel_cooked_motion_prep_role(MarvelCookedBytes tag);
++size_t marvel_cooked_motion_prep_field_count(MarvelProjectileMotionPrepRole role);
++bool marvel_cooked_motion_prep_tail(MarvelCookedReader *reader,
++    MarvelProjectileMotionPrepRole role, MarvelCookedRoleFieldFn emit, void *ctx);
++
+ #endif
+--- a/cooked_stage01_roles.c
++++ b/cooked_stage01_roles.c
+@@ -31,6 +31,76 @@
+     FLD(CollisionBox,I4), FLD(CollisionCameraBoundsOffsetHorizontal,I1),
+     FLD(CollisionCameraBoundsOffsetVertical,I1), END
+ };
++/* Direct fields only, in owned Read order. I1 is one Int32, not a byte. */
++static const Field projectile_source[] = {
++    FLD(ActivateDamageOnDeath,FLAG), FLD(ActivateDamageOnPostDeath,FLAG), FLD(ArmingDelay,F1),
++    FLD(AutoScrollStartingType,I1), FLD(BlinkOnDeath,FLAG), FLD(BounceAnim,ANIM),
++    FLD(BounceAttack,ATTACK), FLD(BounceCount,F2), FLD(BounceMinReboundSpeed,F1),
++    FLD(BounceReboundMultiplier,F2), FLD(BounceReflectAxisFactor,F2),
++    FLD(CanBeAboveScreenWhileDropping,FLAG), FLD(CanBlockPlayerProjectiles,FLAG),
++    FLD(CanCollideWithBoundaryX,FLAG), FLD(CanCollideWithBoundaryY,FLAG),
++    FLD(CanCollideWithCamera,FLAG), FLD(CanCollideWithCameraOnBottom,FLAG),
++    FLD(CanCollideWithCameraOnTop,FLAG), FLD(CanCollideWithPlayerProjectiles,FLAG),
++    FLD(CanCollideWithTiles,FLAG), FLD(CanDieBeforeArmingDelay,FLAG), FLD(CanFlipHorizontal,FLAG),
++    FLD(CanFlipVertical,FLAG), FLD(CanHitWallOnX,FLAG), FLD(CanHitWallOnY,FLAG),
++    FLD(CanHitWallOnZ,FLAG), FLD(CanTeleportToCenterOnDeath,FLAG), FLD(ChangeAnimDynamically,FLAG),
++    FLD(CustomAttackBoxOnDeath,I4), FLD(CustomAttackBoxOnDeathDuration,F1), FLD(CustomAttackTarget,I1),
++    FLD(DeathAnimationDuration,F1), FLD(DeathParticleFXPath,STR), FLD(DeathSound,SOUND),
++    FLD(DefaultPalette,ANIM_TEXTURE), FLD(Deflectable,FLAG), FLD(DeflectableByMelee,FLAG),
++    FLD(DeflectableByParry,FLAG), FLD(DieOnBlock,FLAG), FLD(DieOnDeflect,FLAG),
++    FLD(DieOnHitTarget,FLAG), FLD(DieOnHitWall,FLAG), FLD(DieOnOutsideScene,FLAG),
++    FLD(DieOnTimeLimit,FLAG), FLD(DieOnTripped,FLAG), FLD(DieWhenSpinFar,FLAG),
++    FLD(FlySoundLoop,SOUND), FLD(FlySoundLoopPlayWhenNotMoving,FLAG), FLD(HasAnimatedBoxes,FLAG),
++    FLD(HasCustomAttackBoxOnDeath,FLAG), FLD(HasShadow,FLAG), FLD(HitGroundAnimation,ANIM),
++    FLD(HitTargetSound,SOUND), FLD(HitWallSound,SOUND), FLD(HomingCanChangeDirectionX,FLAG),
++    FLD(HomingFieldOfVisionAngle,F1), FLD(HomingRotateToMovement,FLAG),
++    FLD(HomingTargetHeightRatio,F1), FLD(HomingTurnVelocity,F1), FLD(IsProjectileSticky,FLAG),
++    FLD(LinkToOwner,FLAG), FLD(MatchOwnerPalette,FLAG), FLD(MinimumTimeBeforeDestroyingOutside,F1),
++    FLD(NullifyDamageOnDeath,FLAG), FLD(PostDeathParticleFXPath,STR), FLD(PostDeathSound,SOUND),
++    FLD(ProjectileMoveType,I1), FLD(ReturnSound,SOUND), FLD(SpawnSound,SOUND), FLD(SpinAngleOffset,F1),
++    FLD(SpinAroundCount,I1), FLD(SpinBackWhenFar,FLAG), FLD(SpinMaxDistance,F1), FLD(SpinRadiusX,F1),
++    FLD(SpinRadiusXGrowthAcceleration,F1), FLD(SpinRadiusY,F1), FLD(SpinRadiusYGrowthAcceleration,F1),
++    FLD(StickToEnemyAnimation,ANIM), FLD(StopAnimationForBlinkOnDeath,FLAG),
++    FLD(TeleportToCenterOnDeathOffset,F2), FLD(TeleportToCenterOnDeathRandomRange,I4),
++    FLD(TimeLimit,F1), FLD(TrailParticleDelay,F1), FLD(TrailParticleSystemPath,STR), FLD(TripZone,I4),
++    FLD(VulnerabilityBoxDepth,F2), FLD(WaitForAnimationFinishForBlinkOnDeath,FLAG),
++    FLD(WaitToExplodeTimeAfterStick,F1), END
++};
++static const Field shot_projectile_source[] = {
++    FLD(ActiveAnimation,ANIM), FLD(ActiveAnimationReverseOnFlip,FLAG),
++    FLD(ActiveDiagonalDownAnimation,ANIM), FLD(ActiveDiagonalDownAnimationVerticalFlip,FLAG),
++    FLD(ActiveDiagonalUpAnimation,ANIM), FLD(ActiveVerticalDownAnimation,ANIM),
++    FLD(ActiveVerticalDownAnimationVerticalFlip,FLAG), FLD(ActiveVerticalUpAnimation,ANIM),
++    FLD(BlobAnimation,ANIM), FLD(DeathAnimation,ANIM), FLD(DeathGroundAnimation,ANIM),
++    FLD(IsStrictly2D,FLAG), FLD(PostDeathAnimation,ANIM), FLD(PreActiveAnimation,ANIM),
++    FLD(PreActiveAnimationReverseOnFlip,FLAG), FLD(PreActiveDiagonalDownAnimation,ANIM),
++    FLD(PreActiveDiagonalDownAnimationVerticalFlip,FLAG), FLD(PreActiveDiagonalUpAnimation,ANIM),
++    FLD(PreActiveVerticalDownAnimation,ANIM), FLD(PreActiveVerticalDownAnimationVerticalFlip,FLAG),
++    FLD(PreActiveVerticalUpAnimation,ANIM), FLD(RemoveAttackBoxWhenGrounded,FLAG),
++    FLD(RemoveShadowOnDeath,FLAG), FLD(RotateWithThrowDirection,FLAG),
++    FLD(ShadowOverrideAnimation,ANIM), FLD(ShadowSilhouetteCustomScale,F2), FLD(ShadowType,I1),
++    FLD(StartActiveOnRandomFrame,FLAG), END
++};
++_Static_assert(sizeof(projectile_source)/sizeof(projectile_source[0]) == 89, "Projectile fields plus END");
++_Static_assert(sizeof(shot_projectile_source)/sizeof(shot_projectile_source[0]) == 29, "ShotProjectile fields plus END");
++static const Field motion_prep_spin[] = {
++    FLD(AnimationShoot,ANIM), FLD(AnimationSpin,ANIM),
++    FLD(CanDieDuringSpin,FLAG), FLD(CanHurtDuringSpin,FLAG),
++    FLD(EndSpinSound,SOUND), FLD(MinimumSpinTime,F1),
++    FLD(ShootAtDirection,F3), FLD(StartBlinkAtDirection,F3), END
++};
++static const Field motion_prep_sentinel[] = {
++    FLD(BlinkFadeInDuration,F1), FLD(BlinkFadeOutDuration,F1),
++    FLD(BlinkHintInterval,F1), FLD(BlinkOpacityStepCount,I1),
++    FLD(DirectionAdjustDeceleration,F1), FLD(DirectionAdjustSlowDownSpeed,F1),
++    FLD(HealthBlinkColor,RGBA), FLD(InitialCannonShotDeceleration,F1),
++    FLD(InitialCannonShotEndingSpeed,F1), FLD(InitialCannonShotMovementDuration,F1),
++    FLD(InitialCannonShotStartingSpeed,F1), END
++};
++_Static_assert(sizeof motion_prep_spin / sizeof motion_prep_spin[0] ==
++               MARVEL_MOTION_PREP_SPIN_COUNT + 1, "SpinAndShoot role plus END");
++_Static_assert(sizeof motion_prep_sentinel / sizeof motion_prep_sentinel[0] ==
++               MARVEL_MOTION_PREP_SENTINEL_COUNT + 1, "Sentinel role plus END");
+ static const Field character[] = {
+     FLD(ApplyPushbackOnKO,FLAG), FLD(BlobAnimation,ANIM), FLD(BlockSound,SOUND),
+     FLD(BounceSound,SOUND), FLD(CanBeGrabbed,FLAG), FLD(CanCollideWithCamera,FLAG),
+@@ -467,6 +537,49 @@
+ {
+     return fields(r,s,"AnimatedGameObject",animated) && fields(r,s,"Actor2d",actor);
+ }
++MarvelProjectileMotionPrepRole marvel_cooked_motion_prep_role(MarvelCookedBytes tag)
++{
++    if (marvel_cooked_string_equals(tag, "ParisSerializer.ShotProjectileReadWriter"))
++        return MARVEL_MOTION_PREP_SHOT;
++    if (marvel_cooked_string_equals(tag, "ParisSerializer.SpinAndShootProjectileReadWriter"))
++        return MARVEL_MOTION_PREP_SPIN_AND_SHOOT;
++    if (marvel_cooked_string_equals(tag, "ParisSerializer.SentinelHomingProjectileReadWriter"))
++        return MARVEL_MOTION_PREP_SENTINEL;
++    return MARVEL_MOTION_PREP_UNSUPPORTED;
++}
++
++size_t marvel_cooked_motion_prep_field_count(MarvelProjectileMotionPrepRole role)
++{
++    switch (role) {
++    case MARVEL_MOTION_PREP_SHOT: return MARVEL_MOTION_PREP_COMMON_COUNT;
++    case MARVEL_MOTION_PREP_SPIN_AND_SHOOT:
++        return MARVEL_MOTION_PREP_COMMON_COUNT + MARVEL_MOTION_PREP_SPIN_COUNT;
++    case MARVEL_MOTION_PREP_SENTINEL:
++        return MARVEL_MOTION_PREP_COMMON_COUNT + MARVEL_MOTION_PREP_SENTINEL_COUNT;
++    default: return 0;
++    }
++}
++
++bool marvel_cooked_motion_prep_tail(MarvelCookedReader *reader,
++    MarvelProjectileMotionPrepRole role, MarvelCookedRoleFieldFn emit, void *ctx)
++{
++    if (!reader || !reader->bytes.data || reader->at > reader->bytes.size ||
++        !emit || !marvel_cooked_motion_prep_field_count(role))
++        return false;
++    MarvelCookedReader r = *reader;
++    Sink s = { .fun = emit, .ctx = ctx };
++    bool ok = actor_base(&r, &s) && fields(&r, &s, "Projectile", projectile_source) &&
++              fields(&r, &s, "ShotProjectile", shot_projectile_source);
++    if (ok && role == MARVEL_MOTION_PREP_SPIN_AND_SHOOT)
++        ok = fields(&r, &s, "SpinAndShootProjectile", motion_prep_spin);
++    if (ok && role == MARVEL_MOTION_PREP_SENTINEL)
++        ok = fields(&r, &s, "SentinelHomingProjectile", motion_prep_sentinel);
++    if (!ok || r.at != r.bytes.size)
++        return false;
++    *reader = r;
++    return true;
++}
++
+ static bool npc_base(MarvelCookedReader *r,Sink *s)
+ {
+     return actor_base(r,s) && fields(r,s,"Character",character) &&
+--- a/marvel_shot_standalone_root.h
++++ b/marvel_shot_standalone_root.h
+@@ -2,8 +2,9 @@
+ #define MARVEL_SHOT_STANDALONE_ROOT_H
+ 
+ #include "cooked_stage01_roles.h"
++#include <string.h>
+ 
+-enum { MARVEL_SHOT_ROOT_FIELD_COUNT = 7 + 3 + 88 + 28 };
++enum { MARVEL_SHOT_ROOT_FIELD_COUNT = MARVEL_MOTION_PREP_COMMON_COUNT };
+ 
+ typedef struct {
+     MarvelCookedBytes bytes;   /* trusted owner-selected direct decompressed asset */
+@@ -18,6 +19,7 @@
+     MarvelCookedObjectPrefix common;
+     const MarvelCookedRoleField *fields; /* borrowed caller scratch; owns no bytes */
+     size_t field_count;
++    MarvelProjectileMotionPrepRole role;
+ } MarvelShotStandaloneRoot;
+ 
+ typedef enum {
+@@ -29,13 +31,13 @@
+ 
+ typedef struct {
+     MarvelCookedRoleField *fields;
+-    size_t n;
++    size_t n, cap;
+ } MarvelShotRootStage;
+ 
+ static inline bool marvel_shot_root_stage_field(void *ctx, const MarvelCookedRoleField *f)
+ {
+     MarvelShotRootStage *s = ctx;
+-    if (!s || !f || f->depth || s->n >= MARVEL_SHOT_ROOT_FIELD_COUNT) return false;
++    if (!s || !s->fields || !f || f->depth || s->n >= s->cap) return false;
+     s->fields[s->n++] = *f;
+     return true;
+ }
+@@ -43,13 +45,15 @@
+ /* out unchanged on rejection. Stage scratch must be distinct from input/out
+  * and from any previously delivered field view. Its entries are unspecified
+  * on rejection; only a READY result establishes a new finished field view. */
+-static inline MarvelShotRootStatus marvel_shot_standalone_root_read(
+-    const MarvelShotStandaloneSource *src, MarvelCookedRoleField *scratch,
+-    size_t scratch_capacity, MarvelShotStandaloneRoot *out)
++static inline MarvelShotRootStatus marvel_projectile_motion_prep_root_read(
++    const MarvelShotStandaloneSource *src, MarvelProjectileMotionPrepRole expected_role,
++    MarvelCookedRoleField *scratch, size_t scratch_capacity, MarvelShotStandaloneRoot *out)
+ {
++    const size_t count = marvel_cooked_motion_prep_field_count(expected_role);
++    if (!count) return MARVEL_SHOT_ROOT_UNSUPPORTED;
+     if (!src || !src->bytes.data || !src->asset_identity || !src->content_generation ||
+         !src->verified_ordinary_cooked_direct_root_source || !scratch ||
+-        scratch_capacity < MARVEL_SHOT_ROOT_FIELD_COUNT || !out)
++        scratch_capacity < count || !out)
+         return MARVEL_SHOT_ROOT_UNBOUND;
+     MarvelCookedReader r = { .bytes = src->bytes }, payload = {0};
+     MarvelCookedObjectPrefix a = {0};
+@@ -57,8 +61,7 @@
+     MarvelCookedBytes priority_type;
+     if (!marvel_cooked_string(&r, &a.reader_name))
+         return MARVEL_SHOT_ROOT_MALFORMED;
+-    if (!marvel_cooked_string_equals(a.reader_name, "ParisSerializer.ShotProjectileReadWriter") ||
+-        marvel_cooked_stage01_role_type(a.reader_name) != MARVEL_COOKED_STAGE_SHOT_PROJECTILE)
++    if (marvel_cooked_motion_prep_role(a.reader_name) != expected_role)
+         return MARVEL_SHOT_ROOT_UNSUPPORTED;
+     if (!marvel_cooked_i32(&r, &inclusive_size) || inclusive_size < 4 ||
+         !marvel_cooked_read_bytes(&r, (size_t)(inclusive_size - 4), &payload.bytes) ||
+@@ -77,14 +80,59 @@
+         !marvel_cooked_string(&payload, &a.render_priority) ||
+         !marvel_cooked_flag(&payload, &a.starts_active))
+         return MARVEL_SHOT_ROOT_MALFORMED;
+-    MarvelShotRootStage stage = { .fields = scratch };
+-    if (!marvel_cooked_stage01_role_read(&payload, MARVEL_COOKED_STAGE_SHOT_PROJECTILE,
++    MarvelShotRootStage stage = { .fields = scratch, .cap = count };
++    if (!marvel_cooked_motion_prep_tail(&payload, expected_role,
+                                          marvel_shot_root_stage_field, &stage) ||
+-        payload.at != payload.bytes.size || stage.n != MARVEL_SHOT_ROOT_FIELD_COUNT)
++        payload.at != payload.bytes.size || stage.n != count)
+         return MARVEL_SHOT_ROOT_MALFORMED;
+     *out = (MarvelShotStandaloneRoot){ .asset_identity = src->asset_identity,
+         .content_generation = src->content_generation, .common = a,
+-        .fields = scratch, .field_count = stage.n };
++        .fields = scratch, .field_count = stage.n, .role = expected_role };
+     return MARVEL_SHOT_ROOT_READY;
+ }
++
++static inline MarvelShotRootStatus marvel_shot_standalone_root_read(
++    const MarvelShotStandaloneSource *src, MarvelCookedRoleField *scratch,
++    size_t scratch_capacity, MarvelShotStandaloneRoot *out)
++{
++    return marvel_projectile_motion_prep_root_read(src, MARVEL_MOTION_PREP_SHOT,
++                                                  scratch, scratch_capacity, out);
++}
++
++/* View is valid only with the accepted root and caller's borrowed scratch live. */
++typedef struct {
++    uint64_t asset_identity, content_generation;
++    MarvelProjectileMotionPrepRole role;
++    int32_t authored_move_type_raw;
++    const MarvelCookedRoleField *projectile_fields; /* 88 exact fields */
++    const MarvelCookedRoleField *direct_fields;     /* exact named derived entries */
++    size_t direct_count;
++} MarvelProjectileMotionPrepView;
++
++static inline bool marvel_projectile_motion_prep_view(
++    const MarvelShotStandaloneRoot *accepted, MarvelProjectileMotionPrepView *out)
++{
++    enum { base_start = MARVEL_MOTION_PREP_ANIM_COUNT + MARVEL_MOTION_PREP_ACTOR_COUNT,
++           mode_ordinal = base_start + 66 };
++    if (!accepted || !out || !accepted->asset_identity || !accepted->content_generation ||
++        !accepted->fields || accepted->field_count < MARVEL_MOTION_PREP_COMMON_COUNT ||
++        accepted->field_count != marvel_cooked_motion_prep_field_count(accepted->role) ||
++        accepted->role != marvel_cooked_motion_prep_role(accepted->common.reader_name))
++        return false;
++    const MarvelCookedRoleField *mv = &accepted->fields[mode_ordinal];
++    if (mv->depth || mv->width != 1 || mv->kind != MARVEL_ROLE_I32 || mv->wire_type.size ||
++        !mv->owner || !mv->name || strcmp(mv->owner, "Projectile") ||
++        strcmp(mv->name, "ProjectileMoveType"))
++        return false;
++    *out = (MarvelProjectileMotionPrepView){
++        .asset_identity = accepted->asset_identity,
++        .content_generation = accepted->content_generation,
++        .role = accepted->role,
++        .authored_move_type_raw = mv->value.intv[0],
++        .projectile_fields = accepted->fields + base_start,
++        .direct_fields = accepted->fields + MARVEL_MOTION_PREP_COMMON_COUNT,
++        .direct_count = accepted->field_count - MARVEL_MOTION_PREP_COMMON_COUNT
++    };
++    return true;
++}
+ #endif
