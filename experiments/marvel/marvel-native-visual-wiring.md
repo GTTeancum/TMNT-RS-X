@@ -58,3 +58,13 @@ It owns any speed/direction changes and actual state transition. Numeric
 managed Dodge/Tackle IDs cannot substitute for the native PlayerState enum.
 Unlike a floor-contact approximation this leaves native collisions, animation
 dispatch, and ordinary move-end owners unchanged.
+
+[Typed projectile planning](marvel_native_projectile_step.h) retains the
+generic base attack's authored ordered step, signed shot index, authoritative
+typed projectile and distinct anchor branches. A confirmed named anchor miss
+is zero with no fallback; absent/empty name uses the actual attack Animator's
+first anchor, or its transformed frame height. Neither the raw packed
+rectangle nor a native string Shoot is an equivalent substitute. The plan
+records the native pool call's true position and direction; it does not
+spawn, adjust the projectile outside walls, commit damage ID reuse, advance
+the shot index, or claim any derived character override is bound.
