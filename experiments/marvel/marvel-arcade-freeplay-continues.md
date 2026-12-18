@@ -12,3 +12,7 @@ Current native main source/game.c gContinuesLeft is a raw -1 pre-load sentinel i
 Neutral staged marvel_arcade_freeplay_continues.[ch] implements only effective read/retained write policy; it neither spends a credit nor invokes a stage.
 
 No tests, builds, exports, playback or push.
+
+The [group Game Over admission](marvel-native-arcade-gameover-admission.md)
+is a separate consumer of the true registered participants, live panels,
+and scene spawn result. The continue count alone does not decide it.
