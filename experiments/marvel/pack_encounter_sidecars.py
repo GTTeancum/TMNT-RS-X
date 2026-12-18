@@ -15,6 +15,8 @@ from PIL import Image
 from recover_combat import get_many
 from recover_idle import ASSETS, crop_rgba, read_zxnb_entries
 from replay_ground_swap import clean_swap_settings
+from recover_stage_backdrop import SCENE, first_camera
+from replay_ground_walk import movement_settings
 
 
 def save_new(path, data):
@@ -23,7 +25,7 @@ def save_new(path, data):
         f.write(data)
 
 
-def pack(archive, fixture_path, out):
+def pack(archive, fixture_path, out, walk=False):
     target = out.resolve(strict=True)
     if not target.is_dir() or any(
         (p / ".git").is_file() or (p / ".git" / "HEAD").is_file()
@@ -31,7 +33,8 @@ def pack(archive, fixture_path, out):
     ):
         raise ValueError("output must be a private existing directory outside a Git worktree")
     sprite_file, scene_file = target / "frames.mvf", target / "encounter.mvc"
-    if any(p.exists() or p.is_symlink() for p in (sprite_file, scene_file)):
+    walk_file = target / "walk.mvw"
+    if any(p.exists() or p.is_symlink() for p in (sprite_file, scene_file, walk_file)):
         raise FileExistsError("refusing to overwrite a sidecar")
     if not 0 < fixture_path.stat().st_size <= 1024 * 1024:
         raise ValueError("invalid combat fixture size")
@@ -96,11 +99,27 @@ def pack(archive, fixture_path, out):
         boxes = f["attack_boxes"]
         rect = boxes[0][0] if boxes else (0, 0, 0, 0)
         meta += struct.pack("<f4iI", dt, *rect, int(bool(boxes)))
-    save_new(sprite_file, sprites)
+    movement = None
+    if walk:
+        heroes, anchors = movement_settings(archive)
+        cx, cy, cz = first_camera(get_many(archive, [SCENE])[SCENE])
+        hx, hy, hz = anchors["PlayerSpawner"]["position"]
+        ex, ey, ez = anchors["BugTrooperMelee_001"]["position"]
+        if any((cz, hz, ez)) or hy != ey:
+            raise ValueError("movement fixture expects same-lane ground actors")
+        movement = struct.pack("<4sHH4i4f", b"MVW1", 1, 0,
+            int(hx-cx), int(hy-cy), int(ex-cx), int(ey-cy),
+            heroes[0]["speed"], heroes[1]["speed"],
+            heroes[0]["acceleration"], heroes[1]["acceleration"])
+    written = []
     try:
-        save_new(scene_file, meta)
+        for path, blob in [(sprite_file, sprites), (scene_file, meta), (walk_file, movement)]:
+            if blob is not None:
+                save_new(path, blob)
+                written.append(path)
     except OSError:
-        sprite_file.unlink()
+        for path in written:
+            path.unlink()
         raise
     print(f"PASS: private matched encounter sidecars, {len(pages)} sprite pages.")
 
@@ -109,9 +128,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("archive", "fixture", "out"):
         p.add_argument(key, type=Path)
+    p.add_argument("--walk", action="store_true", help="also recover authored neutral walk input")
     a = p.parse_args()
     try:
-        pack(a.archive, a.fixture, a.out)
+        pack(a.archive, a.fixture, a.out, a.walk)
     except (OSError, EOFError, ValueError, IndexError, KeyError, TypeError, struct.error) as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1
