@@ -77,3 +77,9 @@ Only after that real position write can the [damage-ID leaf](marvel_native_proje
 address the spawned projectile's genuine mutable box-zero record. Prior ID
 zero is meaningful. Neither leaf supplies native projectile construction,
 virtual damage-object selection, or the real shot-completion side effects.
+
+[Projectile template mapping](marvel-projectile-template-materialization-fields.md)
+identifies the supported scalar intersection and the unsupported class and
+pool identities. Directional aliases come from the actual ShotProjectile
+serializer and owner, not the base Projectile. The optional scalar check is
+not an object constructor or a materialization proof.
