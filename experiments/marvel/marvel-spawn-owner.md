@@ -24,3 +24,8 @@
 TMNT `sceneTick` already snapshots eligible active object pointers once, all PreTick once, then all Tick, then body/collision. The existing fresh post pass is separate. Original managed GameObjectLayer also snapshots eligible objects once for normal PreTick/Tick; a message can synchronously change a live object's state during another object's slot, but cannot retroactively add an inactive or newly registered object to the pre-built list. An already listed object's later Tick observes its new state and live main-FSM changed latch. New active objects may appear in the fresh post/visibility path. Keep the current list/physics/renderer; do not enqueue a second spawn tick, override ready, or derive start from visibility without the original visibility-state branch.
 
 Older implementations that call external full Tick before/after native replay or keep a parallel EnemySpawn FSM do not satisfy this binding. Remaining concrete integration: add the four call sites (init binding, selected main spawn-state dispatch, nested motion directly after Character tick, typed admission/cleanup at existing owner) and an owner-backed typed action cursor used only by the existing Enemy lifetime. This attachment is not implemented by these pure helpers. No build, compile, test, boot, render, asset export, or push performed.
+
+The scope-approved native binding takes neutral recipe/action/text views.
+The provided catalog adapter uses the original first exact GUID match, with
+bounded indexes and a distinct found-but-empty list. The raw cooked
+reader is now a prep-side dependency only for this slice of spawn binding.

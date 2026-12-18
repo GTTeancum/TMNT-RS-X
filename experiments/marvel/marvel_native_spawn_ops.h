@@ -1,7 +1,8 @@
 #ifndef MARVEL_NATIVE_SPAWN_OPS_H
 #define MARVEL_NATIVE_SPAWN_OPS_H
 
-#include "cooked_stage01_actions.h"
+#include "marvel_extension_records.h"
+#include <stddef.h>
 #include "enemy.h"
 
 typedef enum MarvelNativeSpawnStatus {
@@ -14,13 +15,16 @@ typedef enum MarvelNativeSpawnStatus {
 
 /* Immutable borrowed action data. No timer, program counter, actor state
  * machine, animation clock, or separate position/body owner. */
+typedef struct MarvelSpawnTextView { const uint8_t *data; size_t size; } MarvelSpawnTextView;
+
 typedef struct MarvelNativeSpawnOp {
-    MarvelCookedSpawnAction decoded;
+    MarvelExtSpawnAction decoded;
+    MarvelSpawnTextView text; /* borrowed resolved clip view within admitted native pool */
     bool may_wait;
 } MarvelNativeSpawnOp;
 
 typedef struct MarvelNativeSpawnRun {
-    MarvelCookedBytes animation_override;
+    MarvelSpawnTextView animation_override;
     float gravity_acceleration,gravity_cap,offscreen_distance,distance;
 } MarvelNativeSpawnRun;
 
@@ -29,7 +33,7 @@ typedef struct MarvelNativeSpawnOps {
     /* Source-only local authoritative adapter. Check real selection and
      * authority; no fallback for unknown product, editor or remote mode. */
     bool (*owns_local_enemy)(void *,Enemy *,Scene *,bool *);
-    bool (*native_clip_name)(void *,Enemy *,MarvelCookedBytes,const char **);
+    bool (*native_clip_name)(void *,Enemy *,MarvelSpawnTextView,const char **);
     bool (*logical_height)(void *,Scene *,float *);
     bool (*publish_position)(void *,Enemy *,Scene *,Vec3);
     bool (*set_fall_target_z)(void *,Enemy *,Scene *,float);
@@ -49,7 +53,7 @@ typedef struct MarvelNativeSpawnOps {
 
 /* Translate a single already-decoded record, retaining caller's source
  * order and ordinal. This is not a whole-file runtime validator. */
-MarvelNativeSpawnStatus marvel_native_spawn_translate(const MarvelCookedSpawnAction *,MarvelNativeSpawnOp *);
+MarvelNativeSpawnStatus marvel_native_spawn_translate(const MarvelExtSpawnAction *,MarvelSpawnTextView text_pool,MarvelNativeSpawnOp *);
 MarvelNativeSpawnStatus marvel_native_spawn_start(const MarvelNativeSpawnOp *,const MarvelNativeSpawnOps *,Enemy *,Scene *);
 MarvelNativeSpawnStatus marvel_native_spawn_done(const MarvelNativeSpawnOp *,const MarvelNativeSpawnOps *,Enemy *,Scene *,
                                                  float owner_action_elapsed,bool *);

@@ -2,13 +2,31 @@
 
 #include <string.h>
 
-static bool is_empty_guid(MarvelCookedGuid id)
+static bool is_empty_guid(MarvelExtId id)
 {
     const uint8_t empty[16]={0};
-    return memcmp(id.identity,empty,sizeof empty)==0;
+    return memcmp(id.bytes,empty,sizeof empty)==0;
 }
 
-static MarvelSpawnBindStatus add_recipe(MarvelSpawnRecipeLookup lookup,void *ctx,MarvelCookedGuid id,
+bool marvel_spawn_catalog_lookup(void *owner,MarvelExtId id,MarvelSpawnRecipeView *out)
+{
+    const MarvelSpawnRecipeCatalog *c=owner;
+    if(!c||!out||(c->recipe_count&&!c->recipes)||(c->action_count&&!c->actions)||
+       (c->text_pool.size&&!c->text_pool.data)) return false;
+    *out=(MarvelSpawnRecipeView){0};
+    for(size_t i=0;i<c->recipe_count;++i){
+        const MarvelExtSpawnRecipeIndex *r=c->recipes+i;
+        if(memcmp(r->id.bytes,id.bytes,sizeof id.bytes)) continue;
+        const MarvelExtRows range=r->actions;
+        if(range.first>c->action_count||range.count>c->action_count-range.first) return false;
+        *out=(MarvelSpawnRecipeView){.actions=range.count?c->actions+range.first:NULL,
+            .text_pool=c->text_pool,.count=range.count,.found=true};
+        return true;
+    }
+    return true;
+}
+
+static MarvelSpawnBindStatus add_recipe(MarvelSpawnRecipeLookup lookup,void *ctx,MarvelExtId id,
     MarvelNativeSpawnOp *ops,size_t capacity,MarvelSpawnInstalledProgram *p)
 {
     MarvelSpawnRecipeView recipe={0};
@@ -21,7 +39,7 @@ static MarvelSpawnBindStatus add_recipe(MarvelSpawnRecipeLookup lookup,void *ctx
     if(recipe.count>capacity-p->count) return MARVEL_SPAWN_BIND_NO_CAPACITY;
     p->installed=true;
     for(size_t i=0;i<recipe.count;++i) {
-        const MarvelNativeSpawnStatus rc=marvel_native_spawn_translate(&recipe.actions[i],ops+p->count);
+        const MarvelNativeSpawnStatus rc=marvel_native_spawn_translate(&recipe.actions[i],recipe.text_pool,ops+p->count);
         if(rc!=MARVEL_NATIVE_SPAWN_OK&&rc!=MARVEL_NATIVE_SPAWN_MARKER)
             return rc==MARVEL_NATIVE_SPAWN_UNSUPPORTED?MARVEL_SPAWN_BIND_UNSUPPORTED:MARVEL_SPAWN_BIND_INVALID;
         ++p->count;
@@ -31,7 +49,7 @@ static MarvelSpawnBindStatus add_recipe(MarvelSpawnRecipeLookup lookup,void *ctx
      * silently normalized away by this pass. */
     bool seen_marker=false;
     for(size_t i=0;i<p->count;++i) {
-        if(ops[i].decoded.kind!=MARVEL_COOKED_SPAWN_TRIGGER) continue;
+        if(ops[i].decoded.kind!=MARVEL_EXT_SPAWN_TRIGGER) continue;
         if(seen_marker) {
             --p->count;
             if(i<p->count) memmove(ops+i,ops+i+1,(p->count-i)*sizeof *ops);
@@ -42,7 +60,7 @@ static MarvelSpawnBindStatus add_recipe(MarvelSpawnRecipeLookup lookup,void *ctx
 }
 
 MarvelSpawnBindStatus marvel_bind_enemy_spawn_program(MarvelSpawnRecipeLookup lookup,void *ctx,
-    const MarvelCookedGuid *refs,size_t ref_count,const MarvelCookedGuid *legacy,
+    const MarvelExtId *refs,size_t ref_count,const MarvelExtId *legacy,
     MarvelNativeSpawnOp *ops,size_t capacity,MarvelSpawnInstalledProgram *out)
 {
     if(!lookup||!out||(!refs&&ref_count)||(!ops&&capacity)||ref_count==SIZE_MAX||

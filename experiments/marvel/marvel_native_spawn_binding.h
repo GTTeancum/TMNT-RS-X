@@ -4,12 +4,25 @@
 #include "marvel_native_spawn_ops.h"
 
 typedef struct MarvelSpawnRecipeView {
-    const MarvelCookedSpawnAction *actions;
+    const MarvelExtSpawnAction *actions;
+    MarvelSpawnTextView text_pool;
     size_t count;
     bool found; /* successful native lookup may yield null */
 } MarvelSpawnRecipeView;
 
-typedef bool (*MarvelSpawnRecipeLookup)(void *,MarvelCookedGuid,MarvelSpawnRecipeView *);
+typedef bool (*MarvelSpawnRecipeLookup)(void *,MarvelExtId,MarvelSpawnRecipeView *);
+
+typedef struct MarvelSpawnRecipeCatalog {
+    const MarvelExtSpawnRecipeIndex *recipes;
+    const MarvelExtSpawnAction *actions;
+    size_t recipe_count,action_count;
+    MarvelSpawnTextView text_pool;
+} MarvelSpawnRecipeCatalog;
+
+/* Native source uses the first authored matching GUID, including when
+ * that recipe has no action rows. A missing selected catalog is an error,
+ * while a missing GUID in a present catalog remains a valid null lookup. */
+bool marvel_spawn_catalog_lookup(void *,MarvelExtId,MarvelSpawnRecipeView *);
 
 typedef struct MarvelSpawnInstalledProgram {
     const MarvelNativeSpawnOp *ops;
@@ -29,11 +42,11 @@ typedef enum MarvelSpawnBindStatus {
 
 /* Engine installs once at actual Enemy.Init and retains across pooled
  * resets. Borrowed recipes and legacy ID are only read. `ops` storage and
- * borrowed text from the verified cooked catalog must remain alive for
+ * borrowed text from the verified neutral catalog must remain alive for
  * installed owner lifetime. Discard scratch contents after error. No actor
  * effects, timer, mutable cursor, FSM or stage list are owned here. */
 MarvelSpawnBindStatus marvel_bind_enemy_spawn_program(MarvelSpawnRecipeLookup,void *,
-    const MarvelCookedGuid *ordered_refs,size_t ref_count,const MarvelCookedGuid *legacy_id,
+    const MarvelExtId *ordered_refs,size_t ref_count,const MarvelExtId *legacy_id,
     MarvelNativeSpawnOp *ops,size_t capacity,MarvelSpawnInstalledProgram *);
 
 typedef struct MarvelSpawnCursorObservation {
