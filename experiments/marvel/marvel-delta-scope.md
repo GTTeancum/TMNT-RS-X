@@ -63,7 +63,7 @@ admission and DataSet identity patches remain unapplied under this folder.
 
 The optional [Player Active adapter](marvel-native-player-active-integration.md)
 keeps raw actor activity and physical collision in sync at the managed setter
-boundary. The reserve’s independent pool-retention rule still needs the real
+boundary. The reserve’s [pool-retention adapter](marvel-native-player-pool-integration.md) still needs the real
 PlayerInfo binding. [Live stage lifetime](marvel-native-stage-lifetime.md)
 keeps exact stage/room identity through focus loss and switches before focus
 gain, without reinitializing Challenge state. The Team Special overlay now

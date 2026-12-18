@@ -5,6 +5,7 @@
 marvel_attack_compat.c
 marvel_camblock_policy.c
 marvel_camblock_midpoint.c
+marvel_corps_seen.c
 marvel_delta_vault.c
 marvel_flight_delta.c
 marvel_fixed_hero_slot.c
@@ -13,6 +14,7 @@ marvel_message_boundary.c
 marvel_mission_gate.c
 marvel_mission_catalog_gate.c
 marvel_native_player_active.c
+marvel_native_player_pool.c
 marvel_native_spawn_binding.c
 marvel_native_spawn_ops.c
 marvel_objective_attack_match.c

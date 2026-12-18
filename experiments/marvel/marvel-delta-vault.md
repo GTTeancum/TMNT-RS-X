@@ -49,3 +49,23 @@ active Accept after **strictly more than one second**. The helper consumes
 the existing menu's elapsed hold. Actual selected Vault item, input tick,
 sound/animation and post-unlock RequestSave remain in the native menu/save
 owners. This does not introduce an extra clock or rewrite the menu.
+
+## Corps Files seen state
+
+The TMNT TSAV v4 owner has no equivalent character/music dossier view
+history. Marvel's independent seen GUID ledger is distinct from its
+Cosmic Vault purchases: `CorpsFileSelectionItem.IsUnlocked` checks the
+row's authored unlocking Vault GUID against the cached menu save, while
+`IsNew` checks the row's own Corps File GUID against that save. No cached
+save yields false for both. The selection owner starts its highlighted
+animation before evaluating new and then unlocked. If both qualify, it
+uses the current local host's save, checks exact authored file membership
+and appends only if unseen, then requests a save even if the actual host
+already had that file. `SaveGame.Read` reuses the same authored-membership
+setter without requesting a write.
+
+`marvel_corps_seen.[ch]` provides this narrow adapter. It reuses the Vault
+unlock predicate and native SaveGuid type, without adding a renderer,
+touching TMNT's TSAV, or inventing a Marvel save codec. Native profile,
+row metadata and UI/save owners still must supply the actual bindings.
+This source was not compiled or tested.
