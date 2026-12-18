@@ -1,0 +1,18 @@
+diff --git a/source/combat.h b/source/combat.h
+--- a/source/combat.h
++++ b/source/combat.h
+@@ -89,6 +89,13 @@ typedef struct {
+ 	bool                faceInstigatorOnHit;
+ } DamageInfo;
+ 
+-static inline bool damageMultiHitInfinite(const DamageInfo* d) { return d->attackId == ATTACK_ID_MULTIHIT; }
++static inline bool damageMultiHitInfinite(const DamageInfo* d)
++{
++#if defined(MARVEL_EXCLUSIVE_DAMAGE_HISTORY) && MARVEL_EXCLUSIVE_DAMAGE_HISTORY
++	if (d->attackId == INT32_MIN + INT32_C(1))
++		return true;
++#endif
++	return d->attackId == ATTACK_ID_MULTIHIT;
++}
+ 
+ // AttackStats.GenerateDamageInfo: a new damage info (with a new attack id) owned by `owner`.

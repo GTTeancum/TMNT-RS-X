@@ -25,3 +25,9 @@
 `marvel_cosmic_hold_policy.[ch]` expresses only the product-specific bracket and stops when exact providers are absent. A genuine typed victim supplies the two clock scalars, not status presence. Its selected registry must call Started only on real insertion, Update only after the real virtual CanUpdate gate, and Ended only for existing entry, including synchronous removal by the direct hit. The adapter deliberately does not implement an independent list, guard reentry with a substitute global flag, implement owned ID refresh/allocator or manage FX/object lifetimes. Queued effects, guessed attrition, unsupported connected or shared attack paths remain unsupported.
 
 The provider must supply exact full effect callbacks: empty FX is a genuine success/no-spawn path, not authorization to ignore an unresolved nonempty reference. Starting handles tracked old attachment, lookup, linked offset and source Start flags; Update only handles real observed attachment/animation state; End handles End and stored pointer clear. Scalar appearance reset and residual clear are requested separately in source order. Admission/update preflight uses an explicit exact residual-route predicate before mutation: TMNT unchanged direct-hit/sentinel behavior must return false. Failed callback delivery is reported independently of gameplay result; no speculative rollback/retry of already synchronous side effects. The actor instance and clock must remain retained through callback unwind, while the residual handle is not dereferenced after direct hit. These callbacks are not wired. No tests, builds or pushes.
+
+The [optional hit-history patch](marvel-cosmic-residual-native-history.md)
+recognizes the second infinite-hit ID only in an exclusive Marvel build.
+It preserves normal native hit history/delays and the distinction between
+history classification and attack-ID allocation. It is still unapplied,
+and neither real direct damage nor typed status ownership is established.
