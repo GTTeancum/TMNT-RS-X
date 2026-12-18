@@ -70,3 +70,8 @@ as an alias, key by JSON/display name, or introduce another registry just
 to mount these notes. A future product consumer must use the already-owned
 typed Enemy selector and actual selected step in the same actor instance.
 No new pack/ABI or native default changes were added.
+
+The [optional emitted-reference join](marvel-enemy-attack-emit-ref.md)
+requires the genuine owner to establish the first source match and
+one unambiguous forward/reverse emission relation. If it cannot attest
+that relation, the row is unsupported, not a replacement attack.
