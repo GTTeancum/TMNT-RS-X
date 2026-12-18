@@ -20,29 +20,18 @@ Trace one authored retail mission from selection through camera locks, spawn wav
 
 ## Host validation
 
-The recovery code is independent of NXDK and is not a playable Xbox build. From this directory on Linux, compile the checks into a temporary directory:
+From this directory on Linux:
 
 ```sh
-work=$(mktemp -d)
-for module in wave_rules wave_clock story_result; do
-  case "$module" in
-    wave_rules) test=MARVEL_WAVE_RULES_TEST ;;
-    wave_clock) test=MARVEL_WAVE_CLOCK_TEST ;;
-    story_result) test=MARVEL_STORY_RESULT_TEST ;;
-  esac
-  cc -std=c99 -Wall -Wextra -Werror -pedantic -D"$test" "$module.c" -o "$work/$module" || exit 1
-  "$work/$module" || exit 1
-done
+sh check_host.sh                       # Synthetic C checks only
+sh check_host.sh "$MCI_ARCHIVE"         # Also run owned-data checks
 ```
 
-With Python 3 and `libarchive.so.13`, point the authored-wave check at your own compatible PC game archive. It compares exact normal-wave order per camera block, including the C authority reset, without launching the game or exporting content:
+The owned-data suite requires Python 3, `libarchive.so.13` and a compatible privately owned PC game archive. It uses a private temporary directory and removes generated data on exit. It checks New York's exact normal-wave selection, a controlled first melee hit with repeat suppression, and clean two-slot swap using recovered settings. It also requires missing and intentionally invalid inputs to fail. These are offline contracts, not an Xbox playthrough, an input-latency measurement or proof of disk persistence.
 
-```sh
-cc -std=c99 -shared -fPIC wave_rules.c -o "$work/libwave_rules.so" || exit 1
-python3 replay_new_york.py "$MCI_ARCHIVE" "$work/libwave_rules.so"
-```
+## Xbox link check
 
-The reference archive yielded 16 blocks, 175 records and 1,784 comparisons. A missing archive or `--inject-mismatch` must return nonzero. Offline selection checks do not prove live spawning, combat, or disk persistence.
+With the prepared pinned nxdk at `848bc0e9b4cfbc07905b95acd63d7a08f82f89dc`, working Clang/LLD on PATH, and Python 3, run `NXDK_DIR=/path/to/nxdk bash build_xbox_smoke.sh`. It compiles synthetic test entries, links only original Marvel test objects and the SDK, and validates the XBE format in a private temp directory. The result has no game assets, controls, or TMNT objects. Building it does not launch or boot-test it.
 
 ## Build and data isolation
 
