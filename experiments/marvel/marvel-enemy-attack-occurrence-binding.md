@@ -75,3 +75,8 @@ The [optional emitted-reference join](marvel-enemy-attack-emit-ref.md)
 requires the genuine owner to establish the first source match and
 one unambiguous forward/reverse emission relation. If it cannot attest
 that relation, the row is unsupported, not a replacement attack.
+
+The [retained instance clocks](marvel-enemy-attack-instance-owner.md)
+belong to the real actor's ordered settings entries, not the global
+AttackList row or native fixed slots. This source does not instantiate
+the actor or change its scheduler.
