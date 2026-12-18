@@ -4,3 +4,10 @@ Original source patch for typed reader and catalog owners: cooked_stage01_roles.
 
 Only exact ParisSerializer.ShotProjectileReadWriter admitted: not base Projectile, Beam, Throwable or another subclass; Projectile descriptor is inherited within the Shot route. Nothing here decodes or accepts standalone templates, continues pool cloning/effective override handling, establishes native class equivalence, installs a render/position owner or enables gameplay. No assets accessed, no byte dumps included, no export/build/test/probe/emulation, and no applied edits. Draft only.
 
+
+The [separate standalone-root proof](marvel_shot_standalone_root.h) applies
+only to already decompressed exact typed direct ShotProjectile data and
+a bounded inclusive object size. It reuses the same verified field
+descriptors, demands full EOF and explicitly rejects overrides, children,
+scene wrappers and untagged runtime clones. This is metadata admission,
+not pool/materialization support.

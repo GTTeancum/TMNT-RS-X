@@ -27,3 +27,8 @@ The source AttackStats getters prove this split: IsArmor allows 1/3/2; NoGrab is
 `marvel_base_reaction_armor.[ch]` joins only the existing `charIsCurrentlyArmored` base seam. Supply a proven live view of Character CanBeArmored's source Player/Recovery predicates and the actual independent permanent/actor/NoKO flags, latch and genuine reinforced HP. It consumes the current attack's authored effect's **armor contribution only**; ordinary base calculation requires confirmed absence or actual typed effect when the source would query it. A source Player in Recovery skips the current-attack observation altogether. Latch suppresses the ordinary contributions; actual reinforced HP > 0 still independently yields base armor. The leaf never updates a latch, calculates lethal caps, rejects grabs/hits, or chooses an actor callback.
 
 Leave the untouched stock path and existing virtual subclass ownership intact; this is not proof for the shared wrapper's final answer. In particular do not graft stock `isArmoredExtra` onto a selected Marvel owner in place of its true virtual additions or assume reinforced HP zero because the native provider does not exist. Valid false is a confirmed base result, while an absent binding leaves output unchanged. No native wiring, builds, tests or pushes.
+
+The [current-attack effect guard](marvel-current-attack-guard-sites.md)
+preserves the distinct base grab, direct hurt and boxed hurt gates. The
+Invincible and no-grab checks are not the reaction-armor latch; native
+dispatch side effects and virtual exceptions remain with their owners.
