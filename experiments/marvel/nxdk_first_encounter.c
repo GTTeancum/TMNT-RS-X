@@ -1,0 +1,181 @@
+/*
+ * Standalone Xbox first-hit/swap input fixture. The matched MVF1/MVC1
+ * inputs come from the owner's private game copy and are read-only.
+ * No level gameplay, enemy AI, audio, saves, or gameplay parity claim.
+ */
+#define MVF_PAD
+#define main marvel_unused_static_viewer
+#include "nxdk_sprite_viewer.c"
+#undef main
+#include "first_encounter_core.c"
+
+#define SCENE_FILE "D:\\marvel\\encounter.mvc"
+
+static uint32_t mvc_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
+}
+
+static int32_t mvc_i32(const uint8_t *p)
+{
+    uint32_t raw = mvc_u32(p);
+    int32_t n;
+    memcpy(&n, &raw, sizeof n);
+    return n;
+}
+
+static float mvc_float(const uint8_t *p)
+{
+    uint32_t raw = mvc_u32(p);
+    float n;
+    memcpy(&n, &raw, sizeof n);
+    return n;
+}
+
+static MarvelEncounterFixture *open_encounter(unsigned page_count, size_t *attack_count)
+{
+    FILE *fp = fopen(SCENE_FILE, "rb");
+    if (!fp)
+        return NULL;
+    MarvelEncounterFixture *fixture = NULL;
+    uint8_t h[60];
+    if (fread(h, 1, sizeof h, fp) != sizeof h || memcmp(h, "MVC1", 4) || u16le(h+6))
+        goto done;
+    unsigned n = u16le(h+4);
+    if (!n || n > 28 || page_count != n + 4)
+        goto done;
+
+    MarvelFixtureConfig cfg = {
+        mvc_i32(h+8), mvc_i32(h+12), mvc_i32(h+16),
+        mvc_i32(h+20), mvc_i32(h+24), mvc_i32(h+28),
+        mvc_float(h+32), mvc_float(h+36), mvc_float(h+40),
+        mvc_float(h+44), mvc_float(h+48), mvc_float(h+52), mvc_i32(h+56)
+    };
+    MarvelFixtureFrame frames[28] = {{0}};
+    unsigned strikes = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        uint8_t f[24];
+        if (fread(f, 1, sizeof f, fp) != sizeof f || mvc_u32(f+20) > 1)
+            goto done;
+        frames[i] = (MarvelFixtureFrame){
+            mvc_float(f), mvc_i32(f+4), mvc_i32(f+8), mvc_i32(f+12),
+            mvc_i32(f+16), mvc_u32(f+20) == 1
+        };
+        strikes += frames[i].has_attack;
+    }
+    if (strikes != 1 || fgetc(fp) != EOF || ferror(fp))
+        goto done;
+    fixture = marvel_first_encounter_create(cfg, frames, n);
+    if (fixture)
+        *attack_count = n;
+done:
+    fclose(fp);
+    return fixture;
+}
+
+static void meter(uint32_t *fb, int x, int y, int hp, uint32_t c)
+{
+    int filled = hp < 0 ? 0 : hp > 100 ? 100 : hp;
+    for (int j = y; j < y+5; ++j)
+        for (int i = 0; i < 100; ++i)
+            fb[j*SCREEN_W+x+i] = i < filled ? c : 0xff101724u;
+}
+
+static void draw_encounter(uint32_t *fb, const Frame *frames, size_t attacks,
+        const MarvelEncounterFixture *f, MarvelFixtureWitness w)
+{
+    for (int y = 0; y < SCREEN_H; ++y)
+        for (int x = 0; x < SCREEN_W; ++x)
+            fb[y*SCREEN_W+x] = y == 300 ? 0xff65748au :
+                                        y < 300 ? 0xff171f2eu : 0xff263240u;
+    const MarvelHeroSlot *hero = &f->team.heroes[w.active_hero];
+    size_t bug = attacks + (w.victim_hp < 100 ? 2 : 1);
+    size_t player = w.active_hero ? attacks+3 : (w.attacking ? w.attack_frame+1 : 0);
+    blit(fb, &frames[bug], 120+f->config.victim_x, 177+f->config.victim_y);
+    blit(fb, &frames[player], 120+(int)hero->x, 177+(int)hero->y);
+    meter(fb, 180, 70, w.hero_hp, w.active_hero ? 0xff59aff0u : 0xffe75462u);
+    meter(fb, 365, 70, w.victim_hp, 0xffdfa141u);
+    XVideoFlushFB();
+}
+
+int main(void)
+{
+    if (!XVideoSetMode(SCREEN_W, SCREEN_H, 32, REFRESH_DEFAULT))
+        return 1;
+    uint32_t *fb = (uint32_t *)XVideoGetFB();
+    if (!fb)
+        return 2;
+    Frame frames[MAX_FRAMES] = {{0}};
+    unsigned pages = 0;
+    const char *error = load_strip(frames, &pages);
+    size_t attacks = 0;
+    MarvelEncounterFixture *f = error ? NULL : open_encounter(pages, &attacks);
+    if (!f) {
+        debugPrint("Marvel fixture: %s\n", error ? error : "invalid private encounter sidecar");
+        for (;;) Sleep(100);
+    }
+    SDL_SetMainReady();
+    if (SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) != 0) {
+        debugPrint("Marvel fixture: controller/timer initialization failed\n");
+        for (;;) Sleep(100);
+    }
+
+    SDL_GameController *pad = NULL;
+    bool armed = false, was_attack = false, was_swap = false;
+    bool attack_edge = false, swap_pressed = false, swap_released = false;
+    unsigned neutral_samples = 0;
+    uint32_t last = SDL_GetTicks();
+    double acc = 1.0 / 60.0;
+    MarvelFixtureWitness old = {0};
+    bool drawn = false;
+    for (;;) {
+        static SDL_Event event;
+        while (SDL_PollEvent(&event)) {}
+        if (pad && !SDL_GameControllerGetAttached(pad)) {
+            SDL_GameControllerClose(pad);
+            pad = NULL;
+            armed = was_attack = was_swap = attack_edge = swap_pressed = swap_released = false;
+            neutral_samples = 0;
+            f->input_buffer = 0;
+        }
+        if (!pad)
+            pad = find_pad();
+        if (pad) {
+            bool x = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_X) != 0;
+            /* Prototype threshold; Xbox-style action matches retail. */
+            bool lt = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16384;
+            if (!armed) {
+                neutral_samples = (x || lt) ? 0 : neutral_samples + 1;
+                if (neutral_samples >= 12)
+                    armed = true;
+            } else {
+                attack_edge |= x && !was_attack;
+                swap_pressed |= lt && !was_swap;
+                swap_released |= !lt && was_swap;
+                was_attack = x;
+                was_swap = lt;
+            }
+        }
+        uint32_t now = SDL_GetTicks(), delta = now - last;
+        last = now;
+        acc += (delta > 50 ? 50 : delta) / 1000.0;
+        while (acc >= 1.0 / 60.0) {
+            MarvelFixtureWitness w;
+            acc -= 1.0 / 60.0;
+            if (!marvel_first_encounter_tick(f, 1.0f/60.0f, attack_edge,
+                    swap_pressed, was_swap, swap_released, &w)) {
+                debugPrint("Marvel fixture state failed\n");
+                for (;;) Sleep(100);
+            }
+            attack_edge = swap_pressed = swap_released = false;
+            if (!drawn || old.active_hero != w.active_hero ||
+                    old.attacking != w.attacking || old.attack_frame != w.attack_frame ||
+                    old.victim_hp != w.victim_hp || old.hero_hp != w.hero_hp) {
+                draw_encounter(fb, frames, attacks, f, w);
+                drawn = true;
+            }
+            old = w;
+        }
+        Sleep(4);
+    }
+}
