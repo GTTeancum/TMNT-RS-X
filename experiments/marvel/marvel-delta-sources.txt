@@ -2,6 +2,7 @@
 # Explicit product selection/integration still required; not a build target.
 # Do not glob experiments/marvel: earlier diagnostics and duplicate engine code
 # are deliberately excluded. Declaration/inlined policy headers are not units.
+marvel_arcade_end_stage.c
 marvel_arcade_enemy_hp.c
 marvel_arcade_enemy_speed.c
 marvel_arcade_energy_regen.c
@@ -30,6 +31,7 @@ marvel_effective_damage_provider.c
 marvel_enemy_attack_instance_clock.c
 marvel_enemy_attack_picker.c
 marvel_enemy_attack_target_eligibility.c
+marvel_enemy_burning.c
 marvel_enemy_ground_clock.c
 marvel_enemy_should_fly.c
 marvel_flight_delta.c
