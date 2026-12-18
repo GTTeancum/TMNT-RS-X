@@ -24,6 +24,9 @@ typedef struct MarvelStoryTarget {
     uint32_t last_story_stage;
     bool save_disabled;
     bool request_save;
+    bool is_local;
+    bool network_replica;
+    bool master_save_disabled;
 } MarvelStoryTarget;
 
 /* This consumes one result, not a stream; upstream owns delivery.
@@ -54,7 +57,9 @@ size_t marvel_apply_story_result(MarvelStoryTarget *const *targets,
             record->best_time = elapsed;
         target->last_story_stage = stage_id;
         target->save_disabled = false;
-        target->request_save = true;
+        if (target->is_local && !target->network_replica &&
+            !target->master_save_disabled)
+            target->request_save = true;
         ++changed;
     }
     return changed;
@@ -77,9 +82,9 @@ static unsigned checks;
 int main(void)
 {
     MarvelStageRecord a = {0, 0, 0.0f}, b = {3, 100, 25.0f};
-    MarvelStoryTarget x = {&a, 0, true, false};
-    MarvelStoryTarget y = {&b, 5, true, false};
-    MarvelStoryTarget missing = {NULL, 0, true, false};
+    MarvelStoryTarget x = {&a, 0, true, false, true, false, false};
+    MarvelStoryTarget y = {&b, 5, true, false, true, false, false};
+    MarvelStoryTarget missing = {NULL, 0, true, false, true, false, false};
     MarvelStoryTarget *targets[] = {&x, NULL, &y, &x, &missing, &y};
     const size_t n = sizeof targets / sizeof targets[0];
 
@@ -104,6 +109,16 @@ int main(void)
     CHECK(a.clears == 2 && a.best_time == 20.0f);
     CHECK(b.clears == 5 && b.best_time == 20.0f && b.best_score == 100);
     CHECK(x.request_save && y.request_save);
+
+    MarvelStageRecord c = {0, 0, 0.0f}, d = {0, 0, 0.0f}, e = {0, 0, 0.0f};
+    MarvelStoryTarget remote = {&c, 0, false, false, false, false, false};
+    MarvelStoryTarget replica = {&d, 0, false, false, true, true, false};
+    MarvelStoryTarget master_off = {&e, 0, false, false, true, false, true};
+    MarvelStoryTarget *blocked[] = {&remote, &replica, &master_off};
+    CHECK(marvel_apply_story_result(blocked, 3, true, true, true, 7, 18.0f) == 3);
+    CHECK(c.clears == 1 && !remote.request_save);
+    CHECK(d.clears == 1 && !replica.request_save);
+    CHECK(e.clears == 1 && !master_off.request_save);
 
     puts("Marvel Story result checks passed");
     printf("%u assertions\n", checks);
