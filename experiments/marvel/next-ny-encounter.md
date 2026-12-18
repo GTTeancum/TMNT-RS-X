@@ -55,3 +55,21 @@ a zero-blocker threshold. The camera separately owns release.
 
 These source modules are not wired into a playable route. Current
 versions were not compiled or executed during the testing pause.
+
+The second-encounter composition adapter now binds one set of scene
+objects. The preactive Bug, five deferred run-in Bugs, optional voice
+cutscene, garbage prop, camera owner and four inactive alternate
+members remain separate actual objects/roles. Admit each member before
+its own reset, preserving synchronous effects. Reset includes the late
+non-enemy dialogue object through its virtual object reset, not only
+the admitted Bugs. Camera activation routes #36 to the already bound
+eating Bug, and prop #11 reaches that same instance at the source
+collision-event point. No synthetic extra regular Tick is issued for
+actors absent from the captured PreTick/Tick list.
+
+The terminal index is 10 authored records, not 6 solo picks. The source
+sends the end event to all 11 listed members, including four inactive
+multiplayer alternates. Actual camera authority/owner observes and
+releases separately. The composition still depends on real scene
+callbacks, native physics, audio readiness, registered actors and
+animator state. It has not been built or run.

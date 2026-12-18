@@ -85,7 +85,7 @@ static void enter_row(MarvelNextCameraWave *s,int index,const MarvelNextReports 
     s->row=index;
     s->force_delay=false;
     s->phase=MARVEL_NEXT_ADMITTING;
-    s->leases|=row_mask(r); /* set union: no second lease on the same identity */
+    s->admitted_count=0; /* actual membership grows as ordered dispatch runs */
     out->events|=MARVEL_NEXT_ENTER_ROW;
     out->row=index;
     out->member_count=r->count;
@@ -94,7 +94,7 @@ static void enter_row(MarvelNextCameraWave *s,int index,const MarvelNextReports 
         uint8_t b=MARVEL_NEXT_BIT(id);
         out->members[i]=id;
         if (!r->starts_active && !reports->actors[id].start_active) {
-            if (id!=MARVEL_NEXT_ENV) out->reset_enemy|=b;
+            out->reset_member|=b; /* Reset also applies to inactive CutscenePlayer. */
             out->activate|=b;
             out->post_reset|=b;
         }
@@ -130,7 +130,8 @@ bool marvel_next_wave_tick(MarvelNextCameraWave *s,float dt,MarvelNextCameraGate
     out->retired_leases=(uint8_t)(s->leases & ~blockers);
     s->leases=blockers; /* membership only: do not deactivate existing actors */
     if (last) {
-        s->row=MARVEL_NEXT_SOLO_ROWS;
+        s->row=MARVEL_NEXT_AUTHORED_ROWS;
+        s->force_delay=false;
         s->phase=MARVEL_NEXT_DONE;
         out->row=s->row;
         out->events|=MARVEL_NEXT_BLOCK_DONE;
@@ -140,11 +141,26 @@ bool marvel_next_wave_tick(MarvelNextCameraWave *s,float dt,MarvelNextCameraGate
     return true;
 }
 
+bool marvel_next_wave_admit_member(MarvelNextCameraWave *s, enum MarvelNextRole role)
+{
+    if (!s || s->phase != MARVEL_NEXT_ADMITTING ||
+        s->row < 0 || s->row >= MARVEL_NEXT_SOLO_ROWS ||
+        (unsigned)role >= MARVEL_NEXT_ROLE_COUNT)
+        return false;
+    const MarvelNextRowConfig *r = &s->rows[s->row];
+    if (s->admitted_count >= r->count || r->ordered_members[s->admitted_count] != role)
+        return false;
+    ++s->admitted_count;
+    s->leases |= MARVEL_NEXT_BIT(role);
+    return true;
+}
+
 bool marvel_next_wave_settle(MarvelNextCameraWave *s,const MarvelNextReports *r)
 {
     if (!s || !all_resolved(r) || s->phase!=MARVEL_NEXT_ADMITTING ||
         s->row<0 || s->row>=MARVEL_NEXT_SOLO_ROWS) return false;
     const MarvelNextRowConfig *row=&s->rows[s->row];
+    if (s->admitted_count != row->count) return false;
     if (row->delay_s>0) {
         s->force_delay=active_blockers(row_mask(row),r)==0;
         s->remaining_s=row->delay_s;

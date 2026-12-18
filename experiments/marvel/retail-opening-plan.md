@@ -79,3 +79,34 @@ change calls the turn-to-position path, while a non-turning case updates
 flip directly. Reversal follows the cap write and checks X first, else Y;
 it never reverses both components in that callback. The grounded helper
 does not invent a flying branch, a controller deadzone, or a body step.
+
+The normal local direction path no longer treats D-pad as a replacement
+for the stick. GamePlayerController adds analogue and digital action
+vectors, both built as right-minus-left and up-minus-down. A digital
+action type applies signed ceiling to its two resulting axes. The
+Player routine then flips Y and normalizes the combined result using
+the source FNA float sum / double square root / float reciprocal.
+Control suppression and the specific local MainHUD pause branch precede
+device lookup. Hardware axis/deadzone/smoothing still need the real
+upstream action lookup; the source helper does not invent them.
+
+The recovered unit-scale hitbox path is not the sprite path.
+Animator2d.TransformBox flips integer local extents, then adds each
+runtime animator anchor truncated toward zero; a nonpositive-width
+record is returned unchanged by the stock raw transform. The genuine
+3D overlap uses each actor's world Y minus its transformed rectangle
+Y for vertical heights, strict X and height overlap, and strict
+overlap of actual offset depth ranges. This is shape geometry only:
+current boxes, authority, cache traversal, box tags and damage are
+still live actor/CollisionManager work.
+
+The owned default local pad bindings are X normal attack, A jump, B
+dodge/block/parry, left-stick axes 13–16 and independent D-pad directions
+21–24. Movement's actual analogue binding requires a strict 0.5
+component threshold after the SDL2 FNA circular stick path. FNA's left
+stick converts signed axes using 32767 and -32767, applies the actual
+0.239532470703125 radial deadzone and circular cap. The scoped C adapter
+preserves both stages and accepts only real SDL samples and D-pad
+snapshots under the original mapping. It does not replace remapping,
+Steam Input, disconnected/focus state, action reset/priority gates
+or the real native device timing.
