@@ -17,7 +17,7 @@ typedef struct MarvelVaultCatalog {
     const SaveGuid *vault_item_ids;
     size_t vault_item_count;
     /* Authored TeamRank.Reward enum in existing rank-list order. */
-    const int32_t *rank_rewards;
+    const int32_t *rank_rewards,*rank_xp;
     size_t rank_reward_count;
 } MarvelVaultCatalog;
 
@@ -33,7 +33,7 @@ typedef struct MarvelVaultView {
 } MarvelVaultView;
 
 typedef struct MarvelVaultBalance {
-    size_t earned,spent;
+    size_t earned,spent,available;
 } MarvelVaultBalance;
 
 /* Call only after the ordinary actor's base Pickup effect. A null view is
@@ -46,4 +46,11 @@ bool marvel_vault_unlock_item(const MarvelVaultCatalog *,const MarvelVaultView *
                               bool count_stat);
 bool marvel_vault_read_balance(const MarvelVaultCatalog *,const MarvelVaultView *,int32_t team_rank,
                                bool cheat_all_cubes,MarvelVaultBalance *);
+/* GameSettings.ConvertXPToTeamRank: first unmet XP requirement in
+ * authored order. Caller supplies the real persistent total team XP. */
+bool marvel_vault_team_rank(const MarvelVaultCatalog *,int32_t,int32_t *);
+/* In-game collectible currency, handled by the current menu
+ * owner. Read the native Accept state and hold seconds; no second timer. */
+bool marvel_vault_hold_reached(bool accept_triggered,bool accept_active,
+                               const MarvelVaultBalance *,float held_seconds);
 #endif

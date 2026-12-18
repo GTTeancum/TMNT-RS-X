@@ -30,6 +30,13 @@ bool marvel_vault_catalog_field(MarvelVaultCatalogStage *s,const MarvelCookedGlo
     static const char *const fields[LISTS]={"Value","ID","Reward"};
     static const MarvelCookedGlobalKind types[LISTS]={
         MARVEL_GLOBAL_STRING,MARVEL_GLOBAL_GUID,MARVEL_GLOBAL_I32};
+    if(k==REWARDS&&!strcmp(f->owner,"TeamRank")&&!strcmp(f->name,"XPRequirement")){
+        if(!s->rank_xp||!s->count_seen[k]||f->index!=s->rank_xp_seen||f->index>=s->want[k]||
+           f->kind!=MARVEL_GLOBAL_I32||f->width!=1) return false;
+        s->rank_xp[f->index]=f->u.ints[0];
+        ++s->rank_xp_seen;
+        return true;
+    }
     if(strcmp(f->owner,owners[k])||strcmp(f->name,fields[k])) return true;
     if(!s->count_seen[k]||f->index!=s->seen[k]||f->index>=s->want[k]||
        f->kind!=types[k]||f->width!=1) return false;
@@ -60,8 +67,9 @@ bool marvel_vault_catalog_finish(const MarvelVaultCatalogStage *s,MarvelCookedGa
     if(!s||!out||eof!=MARVEL_GAME_SETTINGS_OK) return false;
     for(size_t k=0;k<LISTS;++k)
         if(!s->count_seen[k]||s->seen[k]!=s->want[k]) return false;
+    if(s->rank_xp_seen!=s->want[REWARDS]) return false;
     *out=(MarvelVaultCatalog){.pickup_ids=s->pickups,.pickup_count=s->seen[PICKUPS],
         .vault_item_ids=s->items,.vault_item_count=s->seen[ITEMS],
-        .rank_rewards=s->rewards,.rank_reward_count=s->seen[REWARDS]};
+        .rank_rewards=s->rewards,.rank_xp=s->rank_xp,.rank_reward_count=s->seen[REWARDS]};
     return true;
 }

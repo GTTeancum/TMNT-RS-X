@@ -39,3 +39,13 @@ from the existing typed settings visitor: `CosmicCubePickups.Value`,
 `CosmicVaultItems.ID`, `TeamRanks.Reward`, in stored row order and only
 after confirmed parser EOF. There is no separate raw settings reader or
 hardcoded authored cube, item, rank, or stage list.
+
+The authored `TeamRanks.XPRequirement` field binds in the same order as the
+reward flags. `GameSettings.ConvertXPToTeamRank` returns the index of the
+first requirement above actual saved team XP, or the list length when they
+all pass. The Vault menu computes expendable cubes as
+`max(earned - spent, 0)` and allows the selected unlock only on a held,
+active Accept after **strictly more than one second**. The helper consumes
+the existing menu's elapsed hold. Actual selected Vault item, input tick,
+sound/animation and post-unlock RequestSave remain in the native menu/save
+owners. This does not introduce an extra clock or rewrite the menu.

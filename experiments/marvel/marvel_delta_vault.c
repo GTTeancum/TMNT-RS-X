@@ -1,5 +1,6 @@
 #include "marvel_delta_vault.h"
 #include <string.h>
+#include <limits.h>
 
 enum { MARVEL_RANK_REWARD_COSMIC_CUBE=1 };
 
@@ -66,6 +67,23 @@ bool marvel_vault_read_balance(const MarvelVaultCatalog *c,const MarvelVaultView
             }
     }
     if(!s->count_items(s->owner,&spent)) return false;
-    *out=(MarvelVaultBalance){.earned=earned,.spent=spent};
+    *out=(MarvelVaultBalance){.earned=earned,.spent=spent,
+        .available=earned>spent?earned-spent:0};
     return true;
+}
+
+
+bool marvel_vault_team_rank(const MarvelVaultCatalog *c,int32_t xp,int32_t *out)
+{
+    if(!c||!out||c->rank_reward_count>INT32_MAX||
+       (c->rank_reward_count&&!c->rank_xp)) return false;
+    size_t i=0;
+    while(i<c->rank_reward_count&&xp>=c->rank_xp[i]) ++i;
+    *out=(int32_t)i;
+    return true;
+}
+
+bool marvel_vault_hold_reached(bool triggered,bool active,const MarvelVaultBalance *b,float held)
+{
+    return triggered&&active&&b&&b->available>0&&held>1.f;
 }

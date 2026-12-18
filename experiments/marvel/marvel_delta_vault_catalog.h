@@ -8,10 +8,10 @@
 typedef struct MarvelVaultCatalogStage {
     const char **pickups;
     SaveGuid *items;
-    int32_t *rewards;
+    int32_t *rewards,*rank_xp;
     char *strings;
     size_t pickup_max,item_max,reward_max,strings_max;
-    size_t bytes_used,want[3],seen[3];
+    size_t bytes_used,want[3],seen[3],rank_xp_seen;
     bool count_seen[3];
 } MarvelVaultCatalogStage;
 bool marvel_vault_catalog_field(MarvelVaultCatalogStage *,const MarvelCookedGlobalField *);
