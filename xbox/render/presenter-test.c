@@ -53,11 +53,19 @@ int main(void){
     fixture(320,240,0,0,640,480,53);
     fixture(80,240,240,0,160,480,99); /* portrait: new side bars */
     fixture(400,240,0,48,640,384,101); /* no old sidebar from previous fit */
+    s.wide=true;
+    fixture(400,240,20,0,600,480,101); /* same source/size, different aspect */
+    fixture(400,240,20,0,600,480,17);
+    fixture(320,240,80,0,480,480,53);
+    fixture(80,240,260,0,120,480,99);
+    fixture(400,240,20,0,600,480,101);
+    s.wide=false;
+    fixture(400,240,0,48,640,384,101);
     assert(!tmnxScanoutBlit(&s,out,DST_PITCH,in,399,400,240,false));
     assert(!tmnxScanoutBlit(&s,out,639,in,SRC_PITCH,400,240,false));
     assert(!tmnxScanoutBlit(&s,out,DST_PITCH,in,SRC_PITCH,0,240,false));
     assert(!tmnxScanoutBlit(&s,out,DST_PITCH,in,SRC_PITCH,400,2049,false));
     assert(!tmnxScanoutBlit(&s,out,DST_PITCH,in,UINT32_MAX,400,240,false));
-    puts("PASS 5 output frames (1536000 pixels), geometry/pitch/fences and RGB equivalence");
+    puts("PASS 11 aspect/geometry frames (3379200 pixels), pitch/fences and RGB equivalence");
     return 0;
 }

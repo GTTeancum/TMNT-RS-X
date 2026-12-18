@@ -20,6 +20,7 @@
 #include "tmnx-xid-root.h"
 #endif
 #include "../render/presenter.h"
+#include "../render/video-mode.h"
 #ifdef TMNX_ADAPTIVE_SCANOUT
 #include "../render/adaptive.h"
 static TmnxAdaptive trackedOutput;
@@ -258,9 +259,14 @@ static bool setVideoScanout(void){
  const VIDEO_MODE mode=XVideoGetMode();
  void *fb=XVideoGetFB();
  if(!fb||mode.width!=TMNX_OUT_W||mode.height!=TMNX_OUT_H||mode.bpp!=32)return false;
+#if TMNX_CRTC_SCANOUT || defined(TMNX_COM_DIAGNOSTICS)
+ const DWORD modeWord=tmnxVideoActiveModeWord();
+ const DWORD encoder=XVideoGetEncoderSettings();
+#endif
  scanoutPhys=(uintptr_t)MmGetPhysicalAddress(fb);
  if((scanoutPhys&4095u)||scanoutPhys>TMNX_CRTC_RAM_MASK-(TMNX_OUT_W*TMNX_OUT_H*4-1u))return false;
 #if TMNX_CRTC_SCANOUT
+ scanout.wide=tmnxVideoWidescreen(encoder,modeWord);
  scanoutFB=fb;
 #if TMNX_CRTC_SEPARATE
  /* Diagnostic A/B option: prevent reuse of the current nxdk mode's base,
@@ -295,14 +301,16 @@ static bool setVideoScanout(void){
  }
 #endif
 #ifdef TMNX_COM_DIAGNOSTICS
- char s[130];
- const char *path="sdl";
+ char s[192];
+ const char *path="sdl",*aspect="4:3";
 #if TMNX_CRTC_SCANOUT
  path=fb==scanoutFB?"direct":"separate";
+ aspect=scanout.wide?"16:9":"4:3";
  fb=scanoutFB;
 #endif
- snprintf(s,sizeof s,"path=%s %dx%dx%d@%d pitch=%u fb=%p pa=%08lx crtc=%08lx",
-          path,mode.width,mode.height,mode.bpp,mode.refresh,
+ snprintf(s,sizeof s,"path=%s %dx%dx%d@%d aspect=%s encoder=%08lx mode=%08lx pitch=%u fb=%p pa=%08lx crtc=%08lx",
+          path,mode.width,mode.height,mode.bpp,mode.refresh,aspect,
+          (unsigned long)encoder,(unsigned long)modeWord,
           TMNX_OUT_W*4u,fb,(unsigned long)scanoutPhys,(unsigned long)VIDEOREG(TMNX_PCRTC_START));
  trace("scanout",s);
 #endif

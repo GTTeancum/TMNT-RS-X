@@ -28,6 +28,32 @@ make -C xbox
 
 The local code-only output is `xbox/build/disc/default.xbe`. The XBE mounts authored data read-only at `D:\TMN3DS\`. Use the upstream Data Builder with your own supported Windows copy; do not distribute its output. The engine checkout is unchanged, and the adapter build does not patch the nxdk checkout (the SDK’s own build creates its libraries there). There is no released XBE; the install below is for a local developer build.
 
+## Display on original Xbox
+
+Set **Normal (4:3)** or **Widescreen** in the Xbox dashboard. With a compatible
+HD AV/component setup on NTSC, enable 480p for progressive output; with it
+disabled, nxdk chooses the compatible interlaced mode. Composite, RF, SCART,
+and S-Video use interlaced output with their applicable TV standard; PAL
+retains the dashboard's PAL-50/PAL-60 choice. The game does not enable 720p,
+force a timing, or change dashboard settings.
+
+| TV aspect | Output raster | Centered game image |
+|---|---|---|
+| 4:3 | 640×480 | 640×384 at (0, 48), bars above and below |
+| 16:9 anamorphic | 640×480 | 600×480 at (20, 0), bars left and right |
+
+Both use the original 400×240 game image. The 16:9 layout expects the TV or
+capture input to display the 480-line signal as 16:9; select that aspect on
+the display if it does not switch automatically. Normal or Letterbox
+settings, ambiguous aspect flags, and VGA keep 4:3. If the encoder reports
+no usable mode, the game does not guess an incompatible signal.
+
+`make -C xbox check` tests both aspect rectangles and cached scanout behavior.
+With the pinned SDK checked out, `make -C xbox check-video-hal` checks the
+actual staged HAL timing selector and mode words passed to a mocked Xbox
+kernel. Neither those checks nor an xemu window-aspect setting prove the
+physical 480i/480p signal.
+
 ## Prepare your own data
 
 After [TMN3DS Data Builder](https://github.com/LiamTrader43/TMN3DS/releases) finishes with your own compatible PC game, point the Xbox packer at its generated **TMN3DS** directory. Supply a new, non-existent output directory whose parent already exists:

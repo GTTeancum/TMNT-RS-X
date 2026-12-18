@@ -8,12 +8,13 @@
 enum { TMNX_OUT_W = 640, TMNX_OUT_H = 480, TMNX_SCREEN_LIMIT = 2048 };
 typedef struct {
     unsigned x, y, w, h, src_w, src_h;
+    bool wide, fitted_wide;
     uint16_t col[TMNX_OUT_W], row[TMNX_OUT_H];
     uint32_t line[TMNX_OUT_W];
 } TmnxScanout;
 
 /* Centered nearest sampling (destination texel center), precomputed on any
-   source-size change. Values are logical AABBGGRR in RGBA byte order. */
+   source-size or output-aspect change. Values are logical AABBGGRR in RGBA byte order. */
 static inline uint32_t tmnxScanoutXrgb(uint32_t rgba)
 {
     return 0xff000000u | (rgba & 0x0000ff00u) |
@@ -22,14 +23,20 @@ static inline uint32_t tmnxScanoutXrgb(uint32_t rgba)
 static inline bool tmnxScanoutFit(TmnxScanout *s, unsigned w, unsigned h)
 {
     if (!s || !w || !h || w > TMNX_SCREEN_LIMIT || h > TMNX_SCREEN_LIMIT) return false;
-    if (s->src_w == w && s->src_h == h) return true;
+    if (s->src_w == w && s->src_h == h && s->fitted_wide == s->wide) return true;
     s->src_w = w;
     s->src_h = h;
+    s->fitted_wide = s->wide;
+
+    /* The 640x480 raster is square-pixel at 4:3. At anamorphic 16:9
+       its displayed pixels are 4:3, so fit in physical, not raster, space. */
+    const unsigned par_x = s->wide ? 4u : 1u;
+    const unsigned par_y = s->wide ? 3u : 1u;
     s->w = TMNX_OUT_W;
-    s->h = TMNX_OUT_W * h / w;
+    s->h = TMNX_OUT_W * h * par_x / (w * par_y);
     if (s->h > TMNX_OUT_H) {
         s->h = TMNX_OUT_H;
-        s->w = TMNX_OUT_H * w / h;
+        s->w = TMNX_OUT_H * w * par_y / (h * par_x);
     }
     if (!s->w || !s->h) {
         s->src_w = s->src_h = 0;
@@ -52,7 +59,7 @@ static inline bool tmnxScanoutBlit(TmnxScanout *s, uint32_t *dst, unsigned dst_p
     if (!s || !dst || !src || dst_pitch < TMNX_OUT_W ||
         dst_pitch > UINT32_MAX / sizeof(*dst) / TMNX_OUT_H ||
         src_pitch < w || (h && src_pitch > UINT32_MAX / sizeof(*src) / h)) return false;
-    bool fit_changed = s->src_w != w || s->src_h != h;
+    bool fit_changed = s->src_w != w || s->src_h != h || s->fitted_wide != s->wide;
     if (!tmnxScanoutFit(s, w, h)) return false;
     if (clear_bars || fit_changed) {
         for (unsigned y = 0; y < TMNX_OUT_H; ++y)
