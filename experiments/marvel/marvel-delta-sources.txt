@@ -24,6 +24,7 @@ marvel_player_teardown.c
 marvel_result_xp.c
 marvel_scene_identity.c
 marvel_scene_participants.c
+marvel_scene_player_view.c
 marvel_spawn_in_policy.c
 marvel_spawn_owner.c
 marvel_web_arc.c

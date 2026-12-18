@@ -1,0 +1,186 @@
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -33,5 +33,8 @@
+ #include "completion.h"
+ #include "character_format.h"
+ #include "data.h"
++#ifdef TMNX_MARVEL_PACK_PROVENANCE
++#include "marvel_pack_provenance.h"
++#endif
+ #include "enemy.h"
+ #include "player.h"
+@@ -328,6 +331,50 @@
+ 
+ static DataSet  gDataSets[MAX_DATA_SETS];
+ static int      gDataSetCount;
++
++#ifdef TMNX_MARVEL_PACK_PROVENANCE
++typedef struct {
++	uint64_t generation, manifest_epoch, verified_manifest_key;
++} MarvelNativePackProof;
++
++static MarvelPackVerifier gMarvelPackVerifier;
++static MarvelNativePackProof gMarvelPackProof[MAX_DATA_SETS];
++/* Outside DataSet, whose slots are cleared/reused by freeSets. */
++static uint64_t gMarvelPackGeneration;
++
++void marvelNativeConfigurePackProof(const MarvelPackVerifier* verify)
++{
++	memset(gMarvelPackProof, 0, sizeof(gMarvelPackProof));
++	gMarvelPackVerifier = verify ? *verify : (MarvelPackVerifier){0};
++}
++
++bool marvelNativeBorrowPack(MarvelPackLease lease, MarvelPackBorrow* out)
++{
++	if (!out || !gMarvelPackVerifier.verify || lease.slot >= (uint32_t)gDataSetCount ||
++	    !lease.load_generation || lease.manifest_epoch != gMarvelPackVerifier.manifest_epoch)
++		return false;
++	const DataSet* d = &gDataSets[lease.slot];
++	const MarvelNativePackProof* p = &gMarvelPackProof[lease.slot];
++	if (!d->ok || p->generation != lease.load_generation || p->manifest_epoch != lease.manifest_epoch)
++		return false;
++	*out = (MarvelPackBorrow){ .lease = lease, .verified_manifest_key = p->verified_manifest_key,
++	    .set = &d->set, .logical_path = d->path, .resolved_file = d->file };
++	return true;
++}
++
++bool marvelNativeObservePack(const AnimSet* current, MarvelPackBorrow* out)
++{
++	if (!current || !out)
++		return false;
++	for (int i = 0; i < gDataSetCount; ++i)
++		if (current == &gDataSets[i].set) {
++			const MarvelNativePackProof* p = &gMarvelPackProof[i];
++			return marvelNativeBorrowPack((MarvelPackLease){ (uint32_t)i, p->generation,
++			    p->manifest_epoch }, out);
++		}
++	return false;
++}
++#endif
+ static SheetSet gSheetSets[MAX_SHEET_SETS];
+ static int      gSheetSetCount;
+ // (each view's set and row, apart from the views: sheetSet's lookups, every actor's every frame, read only these)
+@@ -412,36 +459,53 @@
+ 
+ // Where a set is read from: the level's copy of it, if it has one
+-static void setFilePath(const char* path, char* out, size_t size)
++static int setFilePath(const char* path, char* out, size_t size)
+ {
+ 	size_t n = strlen(path);
+ 	for (const char* s = gLevelCopyList; s && *s;) {
+ 		const char* end = strchr(s, '\n');
+ 		size_t len = end ? (size_t)(end - s) : strlen(s);
+ 		if (len == n && !strncmp(s, path, n) && !strncmp(path, "anim/", 5)) {
+-			snprintf(out, size, "anim/level/%s/%s", gLevelCopies, path + 5);
+-			return;
++			return snprintf(out, size, "anim/level/%s/%s", gLevelCopies, path + 5);
+ 		}
+ 		s = end ? end + 1 : s + len;
+ 	}
+-	snprintf(out, size, "%s", path);
++	return snprintf(out, size, "%s", path);
+ }
+ 
+ static const AnimSet* dataSet(const char* path)
+ {
+ 	int slot = -1; // (a slot freeSets emptied, else a new one: the sets it kept stay where they are)
+ 	for (int i = 0; i < gDataSetCount; i++) {
+ 		if (!strcmp(gDataSets[i].path, path))
+ 			return gDataSets[i].ok ? &gDataSets[i].set : NULL;
+ 		if (slot < 0 && !gDataSets[i].path[0])
+ 			slot = i;
+ 	}
+ 	if (slot < 0 && gDataSetCount >= MAX_DATA_SETS)
+ 		return NULL;
+-	DataSet* d = &gDataSets[slot >= 0 ? slot : gDataSetCount++];
+-	snprintf(d->path, sizeof(d->path), "%s", path);
+-	setFilePath(path, d->file, sizeof(d->file));
++	const int selected = slot >= 0 ? slot : gDataSetCount++;
++	DataSet* d = &gDataSets[selected];
++	const int logical_len = snprintf(d->path, sizeof(d->path), "%s", path);
++	const int resolved_len = setFilePath(path, d->file, sizeof(d->file));
+ 	size_t size;
+ 	void* blob = dataReadFile(d->file, &size);
++#ifdef TMNX_MARVEL_PACK_PROVENANCE
++	gMarvelPackProof[selected] = (MarvelNativePackProof){0};
++	const MarvelPackVerifier verifier = gMarvelPackVerifier;
++	uint64_t verified_key = 0;
++	const bool proven = blob && verifier.verify && gMarvelPackGeneration < UINT64_MAX &&
++	    logical_len > 0 && (size_t)logical_len < sizeof(d->path) &&
++	    resolved_len > 0 && (size_t)resolved_len < sizeof(d->file) &&
++	    verifier.verify(verifier.ctx, verifier.manifest_epoch, d->path, d->file, blob, size, &verified_key);
++#else
++	(void)logical_len;
++	(void)resolved_len;
++#endif
+ 	d->ok = blob && animDataParse(&d->set, blob, size); // (a failed parse frees the blob)
++#ifdef TMNX_MARVEL_PACK_PROVENANCE
++	if (d->ok && proven)
++		gMarvelPackProof[selected] = (MarvelNativePackProof){ ++gMarvelPackGeneration,
++		    verifier.manifest_epoch, verified_key };
++#endif
+ 	return d->ok ? &d->set : NULL;
+ }
+@@ -699,8 +763,11 @@
+ 		gSheetKeys[i].data = NULL;
+ 	}
+ 	for (int i = 0; i < gDataSetCount; i++)
+ 		if (!keep[i]) {
++#ifdef TMNX_MARVEL_PACK_PROVENANCE
++			gMarvelPackProof[i] = (MarvelNativePackProof){0};
++#endif
+ 			if (gDataSets[i].ok)
+ 				animDataFree(&gDataSets[i].set);
+ 			memset(&gDataSets[i], 0, sizeof(gDataSets[i]));
+ 		}
+diff --git a/source/marvel_pack_provenance.h b/source/marvel_pack_provenance.h
+new file mode 100644
+--- /dev/null
++++ b/source/marvel_pack_provenance.h
+@@ -0,0 +1,45 @@
++#ifndef MARVEL_PACK_PROVENANCE_H
++#define MARVEL_PACK_PROVENANCE_H
++
++#include "animdata.h"
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++/* Optional selected profile's in-process proof, not a hash or wire ABI.
++ * verify must compare externally trusted expected digest/asset provenance
++ * with the exact bytes supplied here, and return its opaque verified key.
++ * Main/game thread only; no re-entry into loader, profile configuration,
++ * filesystem or render APIs and no retaining any borrowed pointer. */
++typedef bool (*MarvelVerifyNativePack)(void *ctx, uint64_t manifest_epoch,
++    const char *logical_path, const char *resolved_file,
++    const void *resident_bytes, size_t resident_size, uint64_t *verified_manifest_key);
++typedef struct {
++    MarvelVerifyNativePack verify;
++    void *ctx;
++    uint64_t manifest_epoch;
++} MarvelPackVerifier;
++
++typedef struct {
++    uint32_t slot;
++    uint64_t load_generation, manifest_epoch;
++} MarvelPackLease;
++typedef struct {
++    MarvelPackLease lease;
++    uint64_t verified_manifest_key;
++    const AnimSet *set;
++    const char *logical_path, *resolved_file;
++} MarvelPackBorrow;
++
++#ifdef TMNX_MARVEL_PACK_PROVENANCE
++/* Call once during true profile selection, before relevant existing loads.
++ * Setting/replacing/clearing revokes all prior proof, not native assets. */
++void marvelNativeConfigurePackProof(const MarvelPackVerifier *);
++/* 'current' must be the result of the actual current dataSet binding, not a
++ * stale or copied SheetSet. For later use retain only the returned token. */
++bool marvelNativeObservePack(const AnimSet *current, MarvelPackBorrow *out);
++/* Read-only validation, not a pin. Use output synchronously before loader,
++ * profile, or room lifetime changes. No implied sheet residency. */
++bool marvelNativeBorrowPack(MarvelPackLease, MarvelPackBorrow *out);
++#endif
++#endif
