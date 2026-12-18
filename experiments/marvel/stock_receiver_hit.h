@@ -6,6 +6,7 @@
 #include "stock_attack_outcome.h"
 #include "stock_hurt_virtual.h"
 #include "stock_receiver_fsm.h"
+#include "stock_player_receiver_fsm.h"
 
 typedef enum MarvelStockReceiverKind {
     MARVEL_RECEIVER_PLAYER, MARVEL_RECEIVER_BUG, MARVEL_RECEIVER_GARBAGE_002
@@ -41,7 +42,6 @@ typedef struct MarvelStockReceiverOps {
     bool (*bug_defeat_achievements)(void *,uintptr_t);
     bool (*bug_register_grudge_hit)(void *);
     bool (*try_stagger)(void *,bool *started);
-    bool (*change_fsm)(void *,unsigned,uintptr_t,const MarvelOrdinaryHitResult *); /* Player only */
     bool (*start_bug_normal_hit_in_state17)(void *,uintptr_t);
     bool (*instant_nonfatal_armor_reaction)(void *,unsigned,uintptr_t); /* existing common hit-freeze clock */
     bool (*read_extra_live)(void *,int32_t *hp,bool *dead,MarvelRingPoint *position,bool *flip);
@@ -57,6 +57,7 @@ typedef struct MarvelStockReceiver {
     MarvelStockPlayerHurtOps player;
     MarvelStockEnemyHurtOps npc; /* used by Bug and Garbage; Garbage never sends challenge 34 */
     MarvelStockReceiverFsm *reaction_fsm; /* Bug/Garbage canonical native transitions */
+    MarvelStockPlayerReceiverFsm *player_fsm; /* one actor FSM; no diagnostic state machine */
     MarvelStockReceiverOps ops;
 } MarvelStockReceiver;
 

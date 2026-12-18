@@ -57,7 +57,8 @@ static bool target_change(const MarvelStockReceiver *r,unsigned id,uintptr_t res
 {
     if (r->kind==MARVEL_RECEIVER_BUG)
         return marvel_stock_receiver_fsm_change_incoming(r->reaction_fsm,id,result,hit);
-    return r->ops.change_fsm&&r->ops.change_fsm(r->ops.ctx,id,result,hit);
+    return r->kind==MARVEL_RECEIVER_PLAYER&&
+           marvel_stock_player_receiver_change_incoming(r->player_fsm,id,result,hit);
 }
 static bool stagger_if_needed(const MarvelStockReceiver *r,uintptr_t result,MarvelStockReceiverView v,
                               const MarvelStockGeneratedDamage *d,bool *done)
