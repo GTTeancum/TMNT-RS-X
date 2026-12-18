@@ -15,6 +15,7 @@ marvel_message_boundary.c
 marvel_mission_gate.c
 marvel_mission_catalog_gate.c
 marvel_mission_result_publish.c
+marvel_native_health_provider.c
 marvel_native_player_active.c
 marvel_native_player_pool.c
 marvel_native_spawn_binding.c

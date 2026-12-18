@@ -41,3 +41,9 @@ frame and slot-count witness admits projection. Mixed frames remain
 incomplete; opaque message values are not decoded or treated as generic
 string markers, and even complete first-frame coverage does not authorize
 runtime dispatch without the actual owner and message gates.
+
+The [prep-only Type 1 value leaf](MarvelCombatReactionValue.cs) uses the
+original colon split and managed enum parser on an already trusted decoded
+string. It preserves original fallback state zero, successfully parsed signed
+numeric values, and absence versus empty anchor. It does not decode opaque
+bytes or guess the native handler; that remains a separate proof.
