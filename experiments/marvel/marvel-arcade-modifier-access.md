@@ -24,3 +24,7 @@ use separate authored player-count rules at their actual lifecycle sites.
 
 [FasterEnemies](marvel-arcade-enemy-speed.md) takes effect in the live
 Enemy movement query, not by modifying stored speeds or cooldowns.
+
+[SameCharacterPicks](marvel-arcade-same-character-picks.md) is a
+cross-player duplicate exception at the actual three select phases,
+not a shortcut around owned selection, lock or entitlement checks.
