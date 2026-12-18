@@ -101,6 +101,42 @@ bool marvel_stock_attack_cache_update(MarvelAttackCaches *s,const MarvelAttackIn
     return true;
 }
 
+bool marvel_stock_attack_invalidate(MarvelStockPendingAttacks *p,MarvelAttackActor id,
+                                    bool disable_invalidate,bool collision_manager_can_treat)
+{
+    if (!p||p->dirty_objects.count>MARVEL_ATTACK_CACHE_LIMIT) return false;
+    if (disable_invalidate||!id||!collision_manager_can_treat) return true;
+    if (p->draining)
+        /* A new item during stock enumeration invalidates its CLR Enumerator;
+         * the supported local getter path performs no such mutation. */
+        return find(&p->dirty_objects,id)<p->dirty_objects.count;
+    return add(&p->dirty_objects,id);
+}
+
+bool marvel_stock_attack_drain(MarvelStockPendingAttacks *p,MarvelAttackCaches *c,
+                               const MarvelStockAttackDrainOps *o)
+{
+    if (!p||!cache_bounds(c)||!o||!o->read_and_enqueue_live_body||!o->read_live_attack_flags||
+        p->draining||p->dirty_objects.count>MARVEL_ATTACK_CACHE_LIMIT)
+        return false;
+    p->draining=true;
+    for (size_t i=0;i<p->dirty_objects.count;++i) {
+        const MarvelAttackActor id=p->dirty_objects.id[i];
+        bool body_present=false,body_enabled=false;
+        MarvelAttackInvalidation row={0};
+        if (!o->read_and_enqueue_live_body(o->ctx,id,&body_present,&body_enabled)||
+            !o->read_live_attack_flags(o->ctx,id,&row))
+            return false; /* native callback failure, not safe to retry the batch */
+        row.actual_object=id;
+        row.body_present=body_present;
+        row.body_enabled=body_enabled;
+        if (!marvel_stock_attack_cache_update(c,&row,1)) return false;
+    }
+    p->dirty_objects.count=0;
+    p->draining=false;
+    return true;
+}
+
 bool marvel_stock_attack_pass(const MarvelAttackCaches *c,const MarvelStockAttackOps *o,void *ctx)
 {
     if (!cache_bounds(c) || !o || !o->should_process || !o->skip_vulnerability ||

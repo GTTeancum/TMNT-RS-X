@@ -24,6 +24,22 @@ typedef struct MarvelAttackInvalidation {
  * entries are not resorted, and newly added entries append once. Scope
  * requires the normal local authoritative route, not multiplayer fallback. */
 bool marvel_stock_attack_cache_update(MarvelAttackCaches *s,const MarvelAttackInvalidation *v,size_t count);
+/* .NET Framework HashSet<runtime object> receives only Add/Clear on this
+ * local route. Append first distinct identity in the actual invalidation
+ * call order. It is not the actor registry, draw order, or GUID sorting. */
+typedef struct MarvelStockPendingAttacks {
+    MarvelAttackSet dirty_objects;
+    bool draining;
+} MarvelStockPendingAttacks;
+typedef struct MarvelStockAttackDrainOps {
+    void *ctx;
+    bool (*read_and_enqueue_live_body)(void *,MarvelAttackActor,bool *body_present,bool *body_enabled);
+    bool (*read_live_attack_flags)(void *,MarvelAttackActor,MarvelAttackInvalidation *);
+} MarvelStockAttackDrainOps;
+bool marvel_stock_attack_invalidate(MarvelStockPendingAttacks *,MarvelAttackActor,
+                                    bool disable_invalidate,bool collision_manager_can_treat);
+bool marvel_stock_attack_drain(MarvelStockPendingAttacks *,MarvelAttackCaches *,
+                               const MarvelStockAttackDrainOps *);
 bool marvel_stock_rect_is_empty(MarvelStockRect r);
 
 /* Original first-stage candidate geometry from live rectangle origin,
