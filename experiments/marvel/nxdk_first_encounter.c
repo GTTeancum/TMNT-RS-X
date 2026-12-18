@@ -11,6 +11,7 @@
 #include "first_encounter_core.c"
 
 #define SCENE_FILE "D:\\marvel\\encounter.mvc"
+static bool needs_walk_visual;
 
 static uint32_t mvc_u32(const uint8_t *p)
 {
@@ -40,10 +41,11 @@ static MarvelEncounterFixture *open_encounter(unsigned page_count, size_t *attac
         return NULL;
     MarvelEncounterFixture *fixture = NULL;
     uint8_t h[60];
-    if (fread(h, 1, sizeof h, fp) != sizeof h || memcmp(h, "MVC1", 4) || u16le(h+6))
+    if (fread(h, 1, sizeof h, fp) != sizeof h || memcmp(h, "MVC1", 4))
         goto done;
-    unsigned n = u16le(h+4);
-    if (!n || n > 28 || page_count != n + 4)
+    unsigned n = u16le(h+4), flags = u16le(h+6);
+    if (!n || n > 28 || flags > 1 || page_count > MAX_FRAMES ||
+        (flags ? page_count <= n+4 : page_count != n+4))
         goto done;
 
     MarvelFixtureConfig cfg = {
@@ -67,8 +69,10 @@ static MarvelEncounterFixture *open_encounter(unsigned page_count, size_t *attac
     if (strikes != 1 || fgetc(fp) != EOF || ferror(fp))
         goto done;
     fixture = marvel_first_encounter_create(cfg, frames, n);
-    if (fixture)
+    if (fixture) {
         *attack_count = n;
+        needs_walk_visual = flags == 1;
+    }
 done:
     fclose(fp);
     return fixture;
@@ -94,6 +98,68 @@ static int open_walk(MarvelEncounterFixture *f)
         {mvc_float(b+32), mvc_float(b+36)}
     };
     return marvel_first_encounter_enable_walk(f, walk) ? 1 : -1;
+}
+
+#define WALK_ANIM_FILE "D:\\marvel\\walk_anim.mva"
+typedef struct WalkVisual {
+    unsigned count[4];
+    size_t page[4], current;
+    float duration[4][8], remaining;
+    unsigned hero, loop;
+    bool started;
+} WalkVisual;
+
+static bool open_walk_visual(WalkVisual *v, size_t first, size_t total)
+{
+    FILE *fp = fopen(WALK_ANIM_FILE, "rb");
+    if (!fp)
+        return false;
+    uint8_t h[12], field[4];
+    bool ok = false;
+    if (fread(h, 1, sizeof h, fp) != sizeof h || memcmp(h, "MVA1", 4))
+        goto done;
+    for (unsigned i = 0; i < 4; ++i) {
+        v->count[i] = u16le(h+4+2*i);
+        v->page[i] = first;
+        if (!v->count[i] || v->count[i] > 8 || first+v->count[i] > total)
+            goto done;
+        first += v->count[i];
+        for (unsigned j = 0; j < v->count[i]; ++j) {
+            if (fread(field, 1, sizeof field, fp) != sizeof field)
+                goto done;
+            v->duration[i][j] = mvc_float(field);
+            if (!isfinite(v->duration[i][j]) || v->duration[i][j] <= 0 || v->duration[i][j] > 4)
+                goto done;
+        }
+    }
+    ok = first == total && fgetc(fp) == EOF && !ferror(fp);
+done:
+    fclose(fp);
+    return ok;
+}
+
+/* This clean isolated path switches straight to idle at release; it does
+ * not model the retail sprint double-tap animation guard. */
+static size_t walk_page(WalkVisual *v, unsigned hero, bool moving, float dt)
+{
+    if (!needs_walk_visual || !moving) {
+        v->started = false;
+        return 0;
+    }
+    if (!v->started || v->hero != hero) {
+        v->started = true; v->hero = hero; v->loop = 0;
+        v->current = 0; v->remaining = v->duration[hero*2][0];
+    }
+    unsigned seq = hero*2 + v->loop;
+    size_t page = v->page[seq] + v->current;
+    enum MarvelFrameStep step = marvel_step_forward(v->duration[seq], v->count[seq],
+        &v->current, &v->remaining, dt, 1.0f);
+    if (step == MARVEL_FRAME_END) {
+        v->loop = 1;
+        v->current = 0;
+        v->remaining = v->duration[hero*2+1][0];
+    }
+    return page;
 }
 
 enum { GROUND_W = 480, GROUND_H = 270 };
@@ -168,7 +234,7 @@ static void blit_hero(uint32_t *fb, const Frame *frame, int x, int y, bool flipp
 }
 
 static void draw_encounter(uint32_t *fb, const Frame *frames, size_t attacks,
-        const MarvelEncounterFixture *f, MarvelFixtureWitness w, const uint32_t *ground)
+        const MarvelEncounterFixture *f, MarvelFixtureWitness w, const uint32_t *ground, size_t pose)
 {
     for (int y = 0; y < SCREEN_H; ++y)
         for (int x = 0; x < SCREEN_W; ++x)
@@ -177,6 +243,7 @@ static void draw_encounter(uint32_t *fb, const Frame *frames, size_t attacks,
     const MarvelHeroSlot *hero = &f->team.heroes[w.active_hero];
     size_t bug = attacks + (w.victim_hp < 100 ? 2 : 1);
     size_t player = w.active_hero ? attacks+3 : (w.attacking ? w.attack_frame+1 : 0);
+    if (pose) player = pose;
     int base_x = 120, base_y = f->walk_enabled ? 300 - f->walk.start_y : 177;
     if (ground) {
         const int left = (SCREEN_W - GROUND_W) / 2;
@@ -214,6 +281,11 @@ int main(void)
         debugPrint("Marvel fixture: invalid walking sidecar\n");
         for (;;) Sleep(100);
     }
+    WalkVisual walk_art = {0};
+    if (needs_walk_visual && (!f->walk_enabled || !open_walk_visual(&walk_art, attacks+4, pages))) {
+        debugPrint("Marvel fixture: invalid walking visual sidecar\n");
+        for (;;) Sleep(100);
+    }
     uint32_t *ground = NULL;
     if (open_ground(&ground) < 0) {
         debugPrint("Marvel fixture: invalid optional ground sidecar\n");
@@ -234,6 +306,7 @@ int main(void)
     MarvelFixtureWitness old = {0};
     bool drawn = false;
     int old_x = 0;
+    size_t old_pose = 0;
     bool old_facing = false;
     for (;;) {
         static SDL_Event event;
@@ -287,14 +360,18 @@ int main(void)
             attack_edge = swap_pressed = swap_released = false;
             int hero_x = (int)f->team.heroes[w.active_hero].x;
             bool facing = f->team.heroes[w.active_hero].facing_left;
-            if (!drawn || old_x != hero_x || old_facing != facing || old.active_hero != w.active_hero ||
+            size_t pose = walk_page(&walk_art, w.active_hero,
+                direction && !w.attacking && !w.swapped, 1.0f/60.0f);
+            if (!drawn || old_x != hero_x || old_pose != pose ||
+                    old_facing != facing || old.active_hero != w.active_hero ||
                     old.attacking != w.attacking || old.attack_frame != w.attack_frame ||
                     old.victim_hp != w.victim_hp || old.hero_hp != w.hero_hp) {
-                draw_encounter(fb, frames, attacks, f, w, ground);
+                draw_encounter(fb, frames, attacks, f, w, ground, pose);
                 drawn = true;
             }
             old = w;
             old_x = hero_x;
+            old_pose = pose;
             old_facing = facing;
         }
         Sleep(4);
