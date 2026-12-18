@@ -1,0 +1,126 @@
+diff --git a/tools/TMNTExtract/LevelExport.cs b/tools/TMNTExtract/LevelExport.cs
+--- a/tools/TMNTExtract/LevelExport.cs
++++ b/tools/TMNTExtract/LevelExport.cs
+@@ -349,5 +349,11 @@
+     // stageIndex -1: the How To Play's scene instead (GameContextHowToPlay, as SceneTrace.SetupHowToPlay sets it up: no
+     // player yet, its sequences add theirs).
+     public static void Run(int stageIndex, string outPath, int sceneIndex = 0, string survivalDimension = null)
++    {
++        RunWithPoolObserver(stageIndex, outPath, sceneIndex, survivalDimension, null);
++    }
++
++    internal static void RunWithPoolObserver(int stageIndex, string outPath, int sceneIndex, string survivalDimension,
++        Action<string, int, string, int, Paris.Engine.Graphics.Playfield.GameObjectData> observePoolMember)
+     {
+         bool howToPlay = stageIndex < 0 && survivalDimension == null;
+@@ -421,6 +427,9 @@
+             w.Key("objects");
+             w.BeginArray();
++            int sourceMember = 0;
+             foreach (var god in kv.Value)
+             {
+                 var go = god.GameObject;
++                observePoolMember?.Invoke(scenePath, sceneIndex, kv.Key, sourceMember, god);
++                ++sourceMember;
+                 w.BeginObject();
+diff --git a/tools/pack_level.py b/tools/pack_level.py
+--- a/tools/pack_level.py
++++ b/tools/pack_level.py
+@@ -207,3 +207,4 @@
+-def main():
++def main(*, pool_provenance=None):
+     # pack_level.py <level.json> <out.lvl> [<the stage's next rooms' json>...]
++    # Optional internal staged observer only; no CLI switch or output format.
+     src, dst = sys.argv[1], sys.argv[2]
+@@ -225,2 +226,22 @@
+                    if os.path.exists(os.path.join(romfs_dir, "anim", copy + ".anm"))}
++    traced_keys, traced_origins, traced_objects, traced_rows = set(), {}, {}, []
++    if pool_provenance is not None:
++        requested = tuple(pool_provenance.requested_keys)
++        if not requested or any(not isinstance(key, str) or not key or "\x00" in key or
++                                len(key.encode("utf-8")) >= 64 or key.startswith("SceneInstance:")
++                                for key in requested):
++            raise ValueError("Pool provenance requires actual untruncated ordinary template keys")
++        traced_keys = set(requested)
++        if len(traced_keys) != len(requested):
++            raise ValueError("Duplicate requested pool keys")
++        for rid, room in enumerate(rooms_raw):
++            for i, raw_pool in enumerate(room["pools"]):
++                key = raw_pool["key"]
++                if key not in traced_keys:
++                    continue
++                if key in traced_origins:
++                    raise ValueError(f"Ambiguous source room/export for pool {key!r}")
++                traced_origins[key] = (room["scene"], rid, i, raw_pool["objects"])
++        if set(traced_origins) != traced_keys:
++            raise ValueError("A requested pool is absent from the authored room exports")
+     # Each room's stage file's anims by name (tools/TMNTExtract stages: where the stage file has each decoration)
+@@ -270,3 +291,12 @@
+     PROJECTILE_TYPES = ("Throwable", "Projectile", "SplinterSuperFlyingKick", "KaraiSuperFlyingKick",
+                         "KaraiSpecialAttackProjectile", "Boomerang", "RahzarBurp", "MetalheadMissile",
+                         "ChromeDomeMissile")
++    PROJECTILE_CLASSES = {"Throwable": 0, "Projectile": 0, "SplinterSuperFlyingKick": 1,
++                          "KaraiSuperFlyingKick": 2, "KaraiSpecialAttackProjectile": 3, "Boomerang": 4,
++                          "RahzarBurp": 5, "MetalheadMissile": 6, "ChromeDomeMissile": 7}
++    for key, (_, _, _, source_members) in traced_origins.items():
++        if not source_members:
++            raise ValueError(f"No authored member for requested pool {key!r}")
++        for obj in source_members:
++            if obj["type"] not in PROJECTILE_TYPES or obj["type"] not in PROJECTILE_CLASSES:
++                raise ValueError(f"Unmapped projectile class {obj['type']!r} in pool {key!r}")
+@@ -404,7 +434,25 @@
++        if key in traced_keys:
++            scene_path, source_room, source_pool, source_members = traced_origins[key]
++            first = scene_count + len(pooled)
++            if key in pool_index or not pl["objects"] or len(source_members) != len(pl["objects"]):
++                raise ValueError(f"No unique source member window for pool {key!r}")
++            for j, (obj, src_obj) in enumerate(zip(pl["objects"], source_members)):
++                cls, template = obj["type"], obj.get("template")
++                if (cls not in PROJECTILE_TYPES or cls not in PROJECTILE_CLASSES or
++                    cls != src_obj["type"] or not template or template != src_obj.get("template")):
++                    raise ValueError(f"Unsupported or mismatched projectile class in {key!r}, member {j}")
++                witness = pool_provenance.prove_member(
++                    scene_path, source_room, source_pool, key, j, cls, template)
++                if witness is None:
++                    raise ValueError(f"Unverified source asset for pool {key!r}, member {j}")
++                traced_objects[first + j] = (len(pools), key, first, len(pl["objects"]),
++                                             scene_obj, scene_room, j, cls, witness)
+         pool_index[key] = len(pools)
+         pools.append(lf.pack(lf.POOL_FIELDS, {"@key": key, "@firstObject": scene_count + len(pooled),
+                                               "@count": len(pl["objects"]), "@sceneObject": scene_obj,
+                                               "@sceneRoom": scene_room}, attack_index))
+         pooled.extend(pl["objects"])
++    if traced_keys - pool_index.keys():
++        raise ValueError("Requested pool was omitted by the existing native class filter")
+ 
+     # Scene2d.Init: objects in any GameMode group not named for the game's mode (the export's: arcade, or story mode's)
+@@ -714,3 +762,1 @@
+-            values["@projClass"] = {"SplinterSuperFlyingKick": 1, "KaraiSuperFlyingKick": 2,
+-                                    "KaraiSpecialAttackProjectile": 3, "Boomerang": 4,
+-                                    "RahzarBurp": 5, "MetalheadMissile": 6, "ChromeDomeMissile": 7}.get(o["type"], 0)
++            values["@projClass"] = PROJECTILE_CLASSES.get(o["type"], 0)
+@@ -970,5 +1016,11 @@
+         if oi >= scene_count:
+             flags |= 0x100  # LVL_OBJ_POOLED
+         objects.append(struct.pack("<32s64sii3fi4ii", o["type"].encode()[:31], (p.get("Name") or "").encode()[:63], kind, data,
+                                    *pos, 1 if p.get("StartActive") else 0, *box, flags))
++        if oi in traced_objects:
++            info = traced_objects[oi]
++            cls = info[-2]
++            if kind != 7 or data != len(projectiles) - 1 or cls != o["type"] or not flags & 0x100:
++                raise ValueError(f"Provenance requested for unmaterialized projectile object {oi}")
++            traced_rows.append((info, oi, data, PROJECTILE_CLASSES[cls]))
+     for name in group_names:
+@@ -1133,5 +1185,11 @@
+     hdr += bytes(header_size - len(hdr))
+     assert len(hdr) == header_size
++    packed_with_proof = None
++    if pool_provenance is not None:
++        if len(traced_rows) != len(traced_objects):
++            raise ValueError("Not all projectile provenance rows were written")
++        packed_with_proof = bytes(lz11.compress(hdr + b"".join(sections)))
++        pool_provenance.stage_exact_output(packed_with_proof, tuple(traced_rows))
+     os.makedirs(os.path.dirname(dst), exist_ok=True)
+     with open(dst, "wb") as f:  # (LZ11: the level is mostly zeros, a tenth of the size to read; source/lz11.c)
+-        f.write(lz11.compress(hdr + b"".join(sections)))
++        f.write(lz11.compress(hdr + b"".join(sections)) if packed_with_proof is None else packed_with_proof)

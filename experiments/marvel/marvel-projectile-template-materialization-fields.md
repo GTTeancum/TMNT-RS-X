@@ -22,3 +22,8 @@ and template, but pack_level.py omits ShotProjectile from its projectile
 whitelist and loses accepted source GUID/locator provenance in LvlPool and
 LvlObject. Neither toggling the whitelist nor using class zero establishes
 a real Marvel pool. No native projectile is newly admitted by this checker.
+
+The [unapplied producer tap](marvel-pool-provenance-emitter.md) can observe
+the same typed source objects and staged physical output without altering the
+default pack. It still rejects ShotProjectile until genuine class mapping and
+runtime projectile lifecycle are independently verified.
