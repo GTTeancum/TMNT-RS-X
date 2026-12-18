@@ -64,6 +64,7 @@ marvel_story_continue.c
 marvel_story_launch_commit.c
 marvel_title_grid_phase.c
 marvel_title_participant_publish.c
+marvel_trooper_shield_charge.c
 marvel_vault_menu_layout.c
 marvel_vault_purchase_commit.c
 marvel_web_arc.c
