@@ -14,6 +14,7 @@ if [[ $strict == 1 ]]; then opts+=(-DSTRICT_GROUND_OPEN); fi
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+enum { MAX_FRAMES = 32 };
 
 static const uint8_t *fixture;
 static size_t fixture_len, cursor;
@@ -293,6 +294,41 @@ int main(void)
     open_errno=EACCES; check_walk(walk,40,-1);
     open_errno=ENOENT; check_walk(walk,40,0); open_errno=0;
     puts("MVW1: 1 accepted, 45 rejected, 1 fallback.");
+
+    size_t nvisual=make_mvc(2);
+    set_u16(mvc+6,1);
+    fixture=mvc; fixture_len=nvisual; expected_path=SCENE_FILE;
+    size_t attack_count=0;
+    MarvelEncounterFixture *visual=open_encounter(11,&attack_count);
+    assert(visual && needs_walk_visual && attack_count==2);
+    marvel_first_encounter_destroy(visual);
+    assert(!alloc_live);
+    uint8_t walk_visual[33]={0};
+    memcpy(walk_visual,"MVA1",4);
+    set_u16(walk_visual+4,1); set_u16(walk_visual+6,2);
+    set_u16(walk_visual+8,1); set_u16(walk_visual+10,1);
+    for (unsigned i=0;i<5;++i) set_f32(walk_visual+12+4*i,0.25f);
+    fixture=walk_visual; fixture_len=32; expected_path=WALK_ANIM_FILE;
+    WalkVisual pose={0};
+    assert(open_walk_visual(&pose,6,11));
+    assert(pose.page[0]==6 && pose.page[1]==7 && pose.page[2]==9 && pose.page[3]==10);
+    assert(walk_page(&pose,0,true,0.125f)==6);
+    assert(walk_page(&pose,0,true,0.125f)==6);
+    assert(walk_page(&pose,0,true,0.25f)==7);
+    assert(walk_page(&pose,0,true,0.25f)==8);
+    assert(walk_page(&pose,0,true,0.25f)==7);
+    assert(walk_page(&pose,1,true,0.25f)==9);
+    assert(walk_page(&pose,1,true,0.25f)==10);
+    assert(walk_page(&pose,1,false,0.25f)==0);
+    for (size_t prefix=0;prefix<32;++prefix) {
+        fixture_len=prefix;
+        assert(!open_walk_visual(&pose,6,11));
+    }
+    fixture_len=33; assert(!open_walk_visual(&pose,6,11));
+    fixture_len=32; assert(!open_walk_visual(&pose,6,12));
+    set_f32(walk_visual+12,0.0f); assert(!open_walk_visual(&pose,6,11));
+    puts("MVA1: accepted exact visual layout, 35 rejects, verified start/loop/reserve/release pages.");
+
 
     printf("MVC1: %u accepted, %u rejected; MVG1: %u accepted, %u rejected, %u fallback; checked %u opaque ARGB pixels\n",
            mvc_pass,mvc_reject,mvg_pass,mvg_reject,mvg_absent,GROUND_W*GROUND_H);
