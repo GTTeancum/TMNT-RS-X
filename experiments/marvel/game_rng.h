@@ -14,6 +14,9 @@ typedef struct MarvelGameRng {
 
 void marvel_game_rng_seed(MarvelGameRng *r,uint32_t seed);
 double marvel_game_rng_sample(MarvelGameRng *r);
+/* Range.GetRandomFloat: orders endpoints and consumes exactly one sample,
+ * even for an equal-endpoint range. Caller limits this to finite inputs. */
+float marvel_game_rng_range_f32(MarvelGameRng *r,float lower,float upper);
 /* Narrow observed enemy selector: ordered effective chances (after filtering).
  * A nonempty valid list consumes one RNG draw, even with one candidate. */
 bool marvel_game_rng_attack(MarvelGameRng *r,const int32_t *weights,size_t count,

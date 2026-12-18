@@ -35,6 +35,18 @@ double marvel_game_rng_sample(MarvelGameRng *r)
     return (double)next_word(r)*0x1p-32;
 }
 
+float marvel_game_rng_range_f32(MarvelGameRng *r,float lower,float upper)
+{
+    if (lower>upper) {
+        const float original=lower;
+        lower=upper;
+        upper=original;
+    }
+    /* Engine casts NextDouble before multiplying in its float overload. */
+    const volatile float scaled=(float)marvel_game_rng_sample(r)*(upper-lower);
+    return scaled+lower;
+}
+
 bool marvel_game_rng_attack(MarvelGameRng *r,const int32_t *weights,size_t count,
                             size_t *index)
 {

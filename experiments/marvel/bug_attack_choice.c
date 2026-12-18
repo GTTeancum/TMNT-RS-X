@@ -1,14 +1,6 @@
 #include "bug_attack_choice.h"
 #include <math.h>
 
-static float delay_draw(MarvelGameRng *rng,float lower,float upper)
-{
-    /* The engine's float overload converts NextDouble before the
-     * multiply, then adds the lower bound in float. */
-    const volatile float scaled=(float)marvel_game_rng_sample(rng)*(upper-lower);
-    return scaled+lower;
-}
-
 MarvelBugChoiceResult marvel_bug_try_choose(MarvelGameRng *rng,MarvelBugChooser *s,
                                            MarvelBugChoiceInput a)
 {
@@ -50,12 +42,12 @@ MarvelBugChoiceResult marvel_bug_try_choose(MarvelGameRng *rng,MarvelBugChooser 
     }
     if (!n) {
         s->selected=MARVEL_BUG_NO_ATTACK;
-        s->next_check=delay_draw(rng,0.10f,0.30f);
+        s->next_check=marvel_game_rng_range_f32(rng,0.10f,0.30f);
         return MARVEL_BUG_CHOICE_NONE;
     }
     if (!marvel_game_rng_attack(rng,weight,n,&chosen))
         return MARVEL_BUG_CHOICE_UNSUPPORTED;
     s->selected=ordered[chosen];
-    s->next_check=delay_draw(rng,0.5f,1.5f);
+    s->next_check=marvel_game_rng_range_f32(rng,0.5f,1.5f);
     return MARVEL_BUG_CHOICE_FOUND;
 }

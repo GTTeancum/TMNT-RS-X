@@ -45,3 +45,38 @@ ordinary chooser call with the original reaction=0/no optional depth
 check route. It does not declare any attack ready, grant a combat-ring
 slot, resolve a reaction attack, advance caller clocks, or perform motion
 or damage. Those are separate native source paths and remain under RE.
+
+## Why chooser-only playback cannot reproduce the stream
+
+Before the chooser, Enemy.Reset already draws the initial flight-switch
+delay, including on a grounded enemy. If the actor isn't authored
+StartFlying it also draws a recovery delay (StartFlying instead sets that
+timer to zero). Normal Idle entry can draw for its grab preference when
+the sum of preference weights is positive, optionally then a distance
+timer if the preceding state is 5, and always a roaming timer before the
+normal selection call. The float range wrapper consumes a draw even when
+its endpoints match. After the chooser picks and sets its delay, combat
+ring layer selection can consume a further integer draw.
+
+That is before optional reactive/preventive block, AI transitions or
+other objects touching the same stream. Trace instance resets and actual
+callback ordering, including paths that are inactive or frozen, before
+wiring the stream to canonical playback. The new wrapper only reproduces
+the float-range operation and remains uncompiled during the hold.
+
+## Combat ring layer selection is not a uniform pick among available bits
+
+For these melee entries the game sets the starting ring mask from the
+first attack’s actual reach, padded by 32 on each side of X. It uses a
+strict lower and inclusive upper comparison for each authored ring
+offset, and defaults to close if no offset qualifies. When selecting,
+only a layer with *both* actual left and right slots blocked for the
+actor is removed. A layer pick is not yet an actual slot reservation.
+
+The original helper named `GetEnabledBitCount` returns bit length, not
+population count. A sparse remaining mask can therefore roll an ordinal
+with no corresponding set bit; the caller defaults to medium. An empty
+remaining mask still consumes a draw (swapped inclusive bounds −1..0)
+and also defaults to medium. The unwired, uncompiled bounded C source
+preserves that behavior rather than correcting it. Physical slot claims,
+blocked-state lifetime, and release ordering are distinct follow-up RE.
