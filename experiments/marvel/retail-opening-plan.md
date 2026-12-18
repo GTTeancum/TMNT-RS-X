@@ -110,3 +110,25 @@ preserves both stages and accepts only real SDL samples and D-pad
 snapshots under the original mapping. It does not replace remapping,
 Steam Input, disconnected/focus state, action reset/priority gates
 or the real native device timing.
+
+Collision registration retains the owner's actual ordered unique caches.
+An eligible entry is appended only if absent. Category sublists are
+not automatically rebuilt when a valid defender changes masks; full
+invalidations remove it. The actual attack pass snapshots each attack
+count on visiting that object, then resolves the live box/damage at each
+index, routes exact target flag 132 to enemy cache and 2 to friendly,
+filters the candidate, and collects the victim's hit indices in order.
+Attacker and defender hooks run before application. The normal
+application rereads the indexed live hurtbox/tag; a dodge takes its
+own path. This replaces neither an earlier real game state change nor
+the original invalidation enumerator with an assumed actor sort.
+
+The scoped body bridge keeps the previously published ground history
+separate from this frame's simulated contacts. The actor phase checks the
+prior negative vertical collision and descending/allowed-fallthrough
+gates. In the body phase a strict undershoot of the authored real ground
+records a negative collision.Z and clamps position without forcibly
+zeroing speed. After camera and both terrain passes, RigidBody.PostTick
+refreshes actual floor history. Ordinary player/Bug and Bug/Bug masks
+do not generate invented peer pushes. Terrain or materials outside the
+authenticated collision stripe remain unsupported.
