@@ -69,3 +69,10 @@ unlock predicate and native SaveGuid type, without adding a renderer,
 touching TMNT's TSAV, or inventing a Marvel save codec. Native profile,
 row metadata and UI/save owners still must supply the actual bindings.
 This source was not compiled or tested.
+
+The prep visitor now projects both identities from each actual typed
+`CorpsFileInfo` base record, in authored row order. The unlocking GUID
+comes from the **second** assignment in `CosmicVaultItemIDReadWriter.Read`
+(the derived setter replaces the ID read by its base); using the first
+value can lock the wrong row. The projection does not modify the reader or
+supply a runtime codec. It emits no catalog values into this repository.
