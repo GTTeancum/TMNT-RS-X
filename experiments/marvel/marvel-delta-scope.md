@@ -82,3 +82,11 @@ room entry. It reuses native asset loading and provenance where verified,
 but native per-stage Player assets and generic scene pool growth do not
 constitute a detached global Player factory. No global pinning or fallback
 factory is enabled.
+
+The [optional Story launch commit](marvel-story-launch-commit.md) records
+only what the real launch owner does: request each genuine profile's save,
+select the authored stage and dispatch the original intro/context. It
+does not establish readiness, persistence, or network support. The
+[base reaction armor query](marvel-attack-effect-armor-seams.md) separates
+live actor armor from current-attack protection and does not implement
+grab, lethal cap or invincibility checks.
