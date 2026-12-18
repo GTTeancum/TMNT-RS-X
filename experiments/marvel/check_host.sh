@@ -82,4 +82,8 @@ expect_failure 'fixture shape did not match' run_combat "$work/altered.json"
 python3 replay_ground_swap.py "$archive" "$work/libteam_swap.so"
 expect_failure 'FAIL:' python3 replay_ground_swap.py "$work/missing.7z" "$work/libteam_swap.so"
 expect_failure 'in-window' python3 replay_ground_swap.py "$archive" "$work/libteam_swap.so" --inject-mismatch
+python3 first_encounter_trace.py "$archive" "$work/combat.json" "$work" > "$work/encounter.json"
+expect_failure 'FAIL:' python3 first_encounter_trace.py "$archive" "$work/missing.json" "$work"
+expect_failure 'single authored strike box' python3 first_encounter_trace.py "$archive" "$work/altered.json" "$work"
+printf '%s\n' 'Combined hit/duplicate-suppression/swap trace passed.'
 printf '%s\n' 'Owned-data checks and negative controls passed.'
