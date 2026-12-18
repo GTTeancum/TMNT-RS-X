@@ -1,0 +1,127 @@
+diff --git a/source/frontend.h b/source/frontend.h
+--- a/source/frontend.h
++++ b/source/frontend.h
+@@ -6,6 +6,7 @@
+ #pragma once
+ #include <citro2d.h>
+ #include <stdbool.h>
++#include <stdint.h>
+ 
+ #include "ending.h"
+ #include "font.h"
+@@ -32,6 +33,12 @@
+ // then runs this again with out->characterSelect. The main menu's How To Play returns at once too
+ // (out->howToPlayToMenu): the caller plays it, then runs this again with out->mainMenu.
+ bool frontendRun(C3D_RenderTarget* top, FrontendChoice* out);
++
++// Optional product hook on the actual accepted title edge, not the synthetic
++// TITLE_PRESSED transition used if the presentation is unavailable.
++typedef bool (*FrontendAcceptedTitleOwner)(void* context, uint32_t sameFrameDown);
++bool frontendRunWithTitleOwner(C3D_RenderTarget* top, FrontendChoice* out,
++                              FrontendAcceptedTitleOwner onAccept, void* context, bool* continueFrontend);
+ 
+ // The character select alone (story mode's game over's Select Hero): 1 picked (out's character and palette), 0
+ // cancelled, -1 the app is closing
+diff --git a/source/frontend.c b/source/frontend.c
+--- a/source/frontend.c
++++ b/source/frontend.c
+@@ -1241,11 +1241,12 @@
+ }
+ 
+ // true: a button was pressed (the press start), false: the app is closing
+-enum { TITLE_CLOSING, TITLE_PRESSED, TITLE_IDLE };
++enum { TITLE_CLOSING, TITLE_PRESSED, TITLE_IDLE, TITLE_OWNER_FAILED };
+ 
+ // The title screen: TITLE_PRESSED (to the main menu), TITLE_IDLE (left alone 30 s: to the logo screen) or
+ // TITLE_CLOSING (the app is closing)
+-static int runTitle(C3D_RenderTarget* top, bool fromMenu)
++static int runTitle(C3D_RenderTarget* top, bool fromMenu,
++                    FrontendAcceptedTitleOwner onAccept, void* ownerContext)
+ {
+ 	bottomPictureDone(); // (the screen before's picture gone: the title's own drawn once its menu's in)
+ 	achievementsSetEnabled(true);
+@@ -1253,7 +1254,7 @@
+ 	FeMenu* m = menuOpen("MainMenu", "TitleScreen,VersionNumber"); // (the title covers the main menu's other parts)
+ 	gMenus[0] = m;
+ 	if (!m)
+-		return aptMainLoop() ? TITLE_PRESSED : TITLE_CLOSING;
++		return onAccept ? TITLE_OWNER_FAILED : aptMainLoop() ? TITLE_PRESSED : TITLE_CLOSING;
+ 	showVersionNumber(m);
+ 	int title = find(m, "TitleScreen", -1), banner = find(m, "StartBanner", -1), label = find(m, "PressAnyButton", -1);
+ 	float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2;
+@@ -1366,6 +1367,10 @@
+ 				m->ctl[banner].color = withAlpha(C2D_Color32(255, 255, 255, 255), a2);
+ 			timer += FRAME_TIME;
+ 			if (down & ANY_BUTTON) { // (any time it ticks: the context's fade in too)
++				if (onAccept && !onAccept(ownerContext, down)) {
++					result = TITLE_OWNER_FAILED;
++					break;
++				}
+ 				if (label >= 0) {
+ 					m->ctl[label].textColor |= 0xFF000000;
+ 					m->ctl[label].outlineColor |= 0xFF000000;
+@@ -2184,7 +2189,8 @@
+ 	return e;
+ }
+ 
+-bool frontendRun(C3D_RenderTarget* top, FrontendChoice* out)
++static bool frontendRunLoop(C3D_RenderTarget* top, FrontendChoice* out,
++                            FrontendAcceptedTitleOwner onAccept, void* ownerContext, bool* ownerOk)
+ {
+ 	consoleClear(); // (the bottom screen: a loading line while the menus load, as a stage's, then empty)
+ 	printf("Loading...\n");
+@@ -2193,6 +2199,10 @@
+ 	playlogNewStage();
+ 	if (!loadFrontendData()) {
+ 		freeFrontendData();
++		if (onAccept) {
++			*ownerOk = false;
++			return false;
++		}
+ 		return aptMainLoop();
+ 	}
+ 	srand((unsigned)svcGetSystemTick()); // (the portraits' delays)
+@@ -2231,13 +2241,17 @@
+ 				break;
+ 		}
+ 		if (title) {
+-			int t = runTitle(top, titleFromMenu);
++			int t = runTitle(top, titleFromMenu, onAccept, ownerContext);
+ 			titleFromMenu = false;
+ 			if (t == TITLE_IDLE) { // (the logo screen, then the opening video, then the title again)
+ 				videoPreload();
+ 				if (!logosRun(top) || !videoPlayIntro(top))
+ 					break;
+ 				continue;
++			}
++			if (t == TITLE_OWNER_FAILED) {
++				*ownerOk = false;
++				break;
+ 			}
+ 			if (t != TITLE_PRESSED)
+ 				break;
+@@ -2336,6 +2350,24 @@
+ 	freeFrontendData();
+ 	gScreenBlack = false; // (the game's frames from here: black again only at a switch's end)
+ 	return ok;
++}
++
++bool frontendRun(C3D_RenderTarget* top, FrontendChoice* out)
++{
++	return frontendRunLoop(top, out, NULL, NULL, NULL);
++}
++
++bool frontendRunWithTitleOwner(C3D_RenderTarget* top, FrontendChoice* out,
++                              FrontendAcceptedTitleOwner onAccept, void* context, bool* continueFrontend)
++{
++	if (!onAccept || !continueFrontend)
++		return false;
++	bool ownerOk = true;
++	const bool result = frontendRunLoop(top, out, onAccept, context, &ownerOk);
++	if (!ownerOk)
++		return false;
++	*continueFrontend = result;
++	return true;
+ }
+ 
+ // ---- The game over (GameOverMenu, arcade: Continue, else Game Over) ----
