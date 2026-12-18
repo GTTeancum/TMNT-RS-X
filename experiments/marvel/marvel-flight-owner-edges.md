@@ -74,3 +74,8 @@ ReadPacket is its own unsupported route.
   already does this, so no physics rewrite.
 
 Source-only, no runtime hookup, build, test, export or push.
+
+The [native Jump splice audit](marvel-flight-jump-buffer-splice.md)
+maps the source input symbol to native BUFFER_JUMP rather than copying
+its numeric index, and separates the effective held latch from raw
+controls. This is not an enabled input path.
