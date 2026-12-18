@@ -1,0 +1,80 @@
+#!/bin/sh
+# Build and validate only the standalone Marvel recovery code.
+# Usage: sh check_host.sh [private PC game .7z]
+set -eu
+umask 077
+if [ "$#" -gt 1 ]; then
+    printf '%s\n' 'Usage: sh check_host.sh [private PC game .7z]' >&2
+    exit 2
+fi
+archive=${1-}
+case "$archive" in
+    ''|/*) ;;
+    *) archive="$(pwd)/$archive" ;;
+esac
+src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cd "$src"
+
+build_test() {
+    "${CC:-cc}" -std=c99 -Wall -Wextra -Werror -pedantic "-D$2" "$1.c" -o "$work/$1"
+    "$work/$1"
+}
+
+build_shared() {
+    "${CC:-cc}" -std=c99 -Wall -Wextra -Werror -pedantic -shared -fPIC "$1.c" -o "$work/lib$1.so"
+}
+
+expect_failure() {
+    expected=$1; shift
+    status=0
+    "$@" > "$work/negative.log" 2>&1 || status=$?
+    if [ "$status" -ne 1 ] || ! grep -Fq "$expected" "$work/negative.log"; then
+        printf 'Negative test did not fail as expected (exit %s).\n' "$status" >&2
+        cat "$work/negative.log" >&2
+        exit 1
+    fi
+}
+
+build_test wave_rules MARVEL_WAVE_RULES_TEST
+build_test wave_clock MARVEL_WAVE_CLOCK_TEST
+build_test story_result MARVEL_STORY_RESULT_TEST
+build_test combat_overlap MARVEL_COMBAT_OVERLAP_TEST
+build_test animation_step MARVEL_ANIMATION_STEP_TEST
+build_test single_hit MARVEL_SINGLE_HIT_TEST
+
+if [ -z "$archive" ]; then
+    printf '%s\n' 'Synthetic checks passed. Owned-data checks not requested.'
+    exit 0
+fi
+
+build_shared wave_rules
+build_shared combat_overlap
+build_shared animation_step
+build_shared single_hit
+python3 replay_new_york.py "$archive" "$work/libwave_rules.so"
+expect_failure 'FAIL:' python3 replay_new_york.py "$work/missing.7z" "$work/libwave_rules.so"
+expect_failure 'C returned' python3 replay_new_york.py "$archive" "$work/libwave_rules.so" --inject-mismatch
+
+python3 recover_combat.py "$archive" > "$work/combat.json"
+run_combat() {
+    python3 replay_combat_overlap.py "$1" "$work/libcombat_overlap.so" \
+        "$work/libanimation_step.so" "$work/libsingle_hit.so"
+}
+run_combat "$work/combat.json"
+expect_failure 'FAIL:' run_combat "$work/missing.json"
+python3 - "$work/combat.json" "$work/altered.json" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    data = json.load(f)
+frames = data["spider"]["animations"]["Attack1"]["frames"]
+for frame in frames:
+    frame["attack_boxes"] = []
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(data, f)
+PY
+expect_failure 'fixture shape did not match' run_combat "$work/altered.json"
+printf '%s\n' 'Owned-data checks and both suites of negative controls passed.'
