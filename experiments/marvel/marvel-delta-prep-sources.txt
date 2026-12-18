@@ -25,3 +25,5 @@ marvel_enemy_flight_prep.c
 # marvel_camera_authored_prep.h
 # Prep-only verifier for exact accepted source and emitted Enemy rows:
 # marvel_enemy_emitted_witness.py
+# Prep-only projection of live typed Corps music events, no playback:
+# MarvelCorpsMenuAudioDescriptor.cs
