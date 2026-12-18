@@ -1,5 +1,11 @@
 #include "stock_stage01_scene_runtime.h"
 
+bool marvel_stock_stage01_scene_bind_actor_list(MarvelStockStage01SceneRuntime *s,
+                                                MarvelStockActorListLayer *live)
+{
+    return s&&!s->failed&&marvel_stock_actor_list_layer_bind(live,&s->layer);
+}
+
 static bool read_clocks(void *ctx,MarvelSceneClocks *out)
 {
     MarvelStockStage01SceneRuntime *s=ctx;

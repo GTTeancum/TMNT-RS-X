@@ -3,6 +3,7 @@
 #include "solo_world_order.h"
 #include "cooked_stage01_content.h"
 #include "stock_game_object_layer.h"
+#include "stock_actor_list.h"
 #include "stock_displacement.h"
 #include "stock_stage01_terrain_sweep.h"
 #include "stock_scene_camera_collision.h"
@@ -56,6 +57,11 @@ bool marvel_stock_stage01_scene_invalidate_body(MarvelStockStage01SceneRuntime *
 size_t marvel_stock_stage01_scene_active_body_count(const MarvelStockStage01SceneRuntime *);
 bool marvel_stock_stage01_scene_active_body(const MarvelStockStage01SceneRuntime *,size_t,
                                             MarvelSoloBody **,MarvelStockDisplacement **);
+
+/* Bind the single retained list before the first scene visit. The list and
+ * native services remain alive for the scene lifetime. */
+bool marvel_stock_stage01_scene_bind_actor_list(MarvelStockStage01SceneRuntime *,
+                                                MarvelStockActorListLayer *);
 
 /* One original Scene2d visit once Stage.Init/Reset and actual typed actor
  * construction have succeeded. No separate mock path or ready timer. */
