@@ -54,6 +54,7 @@ marvel_story_continue.c
 marvel_story_launch_commit.c
 marvel_title_grid_phase.c
 marvel_title_participant_publish.c
+marvel_vault_menu_layout.c
 marvel_web_arc.c
 marvel_web_entry.c
 marvel_webpull_contact.c

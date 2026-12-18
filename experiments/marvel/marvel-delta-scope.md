@@ -123,3 +123,10 @@ catalog-aligned progression separate from each live participant's two
 selected bodies. The native TMNT file backend can be reused where suitable;
 its TSAV hero records are not equivalent. This adapter consumes decoded
 logical rows, not a file or a replacement save format.
+
+The [Vault portal and layout](marvel-vault-portal-binding.md) use the
+actual Extras and Vault context ownership and the ordered typed catalog.
+Menu controls and profile progress are not materialized by the layout.
+[Enemy flight prep](marvel-enemy-flight-prep-binding.md) projects authored
+fields through the existing bounded type reader, independently of any
+selected Player or level name. No native actor activation is enabled.
