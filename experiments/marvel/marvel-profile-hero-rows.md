@@ -15,3 +15,8 @@ The profile owns a dense catalog-aligned progression list, distinct from the liv
 Native main source/save.c saveHero (line 217 in pinned source) finds a fixed-width TSAV name and creates a sparse row on demand, while source/save.h's SaveHero has score/powerLevel and offset lock enum with zero meaning default. That is not Marvel's dense current catalog, source byte lock enum, or distinct TotalXP and GameComplete fields. Reuse eligible native I/O/storage scheduling from the separate save-owner audit, not this row allocator, TSAV logical layout, host/profile lookup assumptions or layer of synthesized progress.
 
 marvel_profile_hero_rows.[ch] is a narrow projection over caller-supplied real catalog and already decoded logical rows, for fresh construction or post-read reconciliation. Comparison is explicit-length exact canonical text bytes; require the same lossless representation of decoded strings on both sides (e.g. UTF-16 code units stored consistently), without case-fold, normalization or prefix. It handles missing/unknown rows and duplicate behavior without sorting, populating the runtime roster, allocating a profile, reading any bytes from disk or specifying a wire. The owner still creates/clears the runtime-only Score/ArcadeScore and decides validity/full-profile publication. No tests, compilation, exports or push.
+
+The [decoded v7 hero section](marvel-profile-v7-hero-section.md) now
+provides the typed input preceding reconciliation. It stops before Story
+records, does not decrypt files or reconstruct the full stats service,
+and does not authorize publishing any profile.
