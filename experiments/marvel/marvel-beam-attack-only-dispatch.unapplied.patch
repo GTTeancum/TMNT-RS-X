@@ -1,0 +1,43 @@
+--- a/source/character.c
++++ b/source/character.c
+@@ -1,4 +1,5 @@
+ #include "character.h"
++#include "marvel_beam_attack_geometry_dispatch.h"
+ #include "player.h"
+ #include "enemy.h"
+ #include "survival.h"
+@@ -1383,7 +1384,7 @@
+ 	r.result = RESULT_UNAFFECTED;
+ 	Rect attackBox = { 0 };
+ 	if (attacker) {
+-		attackBox = charAttackBox(attacker, attackBoxIndex);
++		attackBox = collisionAttackBox(s, attacker, attackBoxIndex);
+ 		// GetAdjustedIncomingAttackBox (3D): moved by the depth difference.
+ 		attackBox.y += (int)(c->obj.pos.y - attacker->obj.pos.y);
+ 	}
+--- a/source/scene.c
++++ b/source/scene.c
+@@ -8,4 +8,5 @@
+ #include "breakable.h"
+ #include "character.h"
++#include "marvel_beam_attack_geometry_dispatch.h"
+ #include "pickup.h"
+ #include "roomexit.h"
+@@ -707,7 +708,7 @@
+ 
+ static void doSingleAttackBox(Scene* s, Character* attacker, int boxIndex)
+ {
+-	Rect box = charAttackBox(attacker, boxIndex);
++	Rect box = collisionAttackBox(s, attacker, boxIndex);
+ 	if (attacker->boxAnimFirstPerson) // (his box set his depth: his own boxes kept are stale)
+ 		gVulnSerial++;
+ 	if (rectIsEmpty(box))
+@@ -804,7 +805,7 @@
+ 		if (!sceneHasBody(o))
+ 			continue;
+ 		Character* c = (Character*)o;
+-		int n = charAttackBoxCount(c);
++		int n = collisionAttackBoxCount(s, c);
+ 		for (int j = 0; j < n; j++)
+ 			doSingleAttackBox(s, c, j);
+ 	}
