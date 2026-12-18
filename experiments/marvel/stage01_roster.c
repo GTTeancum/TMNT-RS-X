@@ -46,9 +46,7 @@ bool marvel_ny_prepare_character_catalog(const MarvelNYCatalogOps *o, unsigned m
 static bool spawn_ops(const MarvelNYSpawnOps *o)
 {
     return o && o->view && o->get_template && o->ordinary_spawn_point &&
-           o->take_from_pool && o->release_pool_scope && o->set_scene &&
-           o->scene_append && o->set_spawn_properties && o->actor_init &&
-           o->actor_reset && o->actor_post_reset && o->actor_load && o->actor_spawned &&
+           o->pool && o->require_player_actor &&
            o->set_player_index && o->insert_seat_actor && o->sort_scene_seats &&
            o->spawn_in && o->reset_body_prediction && o->current_hero_index &&
            o->set_active && o->send_spawn_message_17;
@@ -57,22 +55,12 @@ static bool spawn_ops(const MarvelNYSpawnOps *o)
 static bool pool_spawn(const MarvelNYSpawnOps *o, const char *path, MarvelNYPosition pos,
                        MarvelStage01Id *actor)
 {
-    MarvelNYPoolObject obj = {0};
-    if (!o->take_from_pool(o->world, path, &obj))
-        return false; /* native scope not held on failure */
-    const bool ok = obj.entry && obj.actor &&
-                    o->set_scene(o->world, obj.actor) &&
-                    o->scene_append(o->world, obj) &&
-                    o->set_spawn_properties(o->world, obj.actor, pos) &&
-                    (obj.initialized || o->actor_init(o->world, obj.actor)) &&
-                    o->set_scene(o->world, obj.actor) &&
-                    o->actor_reset(o->world, obj.actor) &&
-                    o->actor_post_reset(o->world, obj.actor) &&
-                    o->actor_load(o->world, obj.actor) &&
-                    o->actor_spawned(o->world, obj.actor);
-    if (!o->release_pool_scope(o->world) || !ok)
-        return false;
-    *actor = obj.actor;
+    MarvelStockActorRow *obj=NULL;
+    const MarvelStockPoolRequest r={.path=path,
+        .initial_position={pos.x,pos.y,pos.z},.player_lane=-1,.constructor_flag=true};
+    if(!marvel_stock_pool_spawn_local(o->pool,&r,&obj)||!obj||!obj->actor||
+       !o->require_player_actor(o->world,obj->actor)) return false;
+    *actor=obj->actor;
     return true;
 }
 

@@ -2,6 +2,7 @@
 #define MARVEL_STAGE01_ROSTER_H
 
 #include "stage01_boot.h"
+#include "stock_actor_pool.h"
 
 typedef struct MarvelNYPosition { float x, y, z; } MarvelNYPosition;
 
@@ -39,11 +40,6 @@ typedef struct MarvelNYCatalogOps {
  * preload only the selected pair or allocate dummy classes for other entries. */
 bool marvel_ny_prepare_character_catalog(const MarvelNYCatalogOps *, unsigned engine_max_players);
 
-typedef struct MarvelNYPoolObject {
-    MarvelStage01Id entry, actor; /* independent native GameObjectData & typed IPlayer handles */
-    bool initialized;
-} MarvelNYPoolObject;
-
 typedef struct MarvelNYSpawnView {
     bool initialized, joining_network, spawner_enabled, can_currently_spawn;
     bool is_local, already_mapped;
@@ -58,20 +54,10 @@ typedef struct MarvelNYSpawnOps {
     bool (*get_template)(void *, MarvelStage01Id seat, unsigned hero, const char **);
     bool (*ordinary_spawn_point)(void *, MarvelStage01Id seat, bool at_spawn_point,
                                   MarvelNYPosition *);
-    /* Lock and choose native disposed pooled GameObjectData, growing via real
-     * AddPoolInternal if necessary. Uses global actor pool, Guid.Empty and
-     * authority index -1; both explicit networking flags are false. */
-    bool (*take_from_pool)(void *, const char *template_path, MarvelNYPoolObject *);
-    bool (*release_pool_scope)(void *);
-    bool (*set_scene)(void *, MarvelStage01Id actor);
-    bool (*scene_append)(void *, MarvelNYPoolObject); /* native AddGameObject(entry,true), including OnObjectAdded */
-    /* Clear Disposed; set InitialPosition, StartActive=true and Creator=none. */
-    bool (*set_spawn_properties)(void *, MarvelStage01Id actor, MarvelNYPosition);
-    bool (*actor_init)(void *, MarvelStage01Id actor);
-    bool (*actor_reset)(void *, MarvelStage01Id actor);
-    bool (*actor_post_reset)(void *, MarvelStage01Id actor);
-    bool (*actor_load)(void *, MarvelStage01Id actor);
-    bool (*actor_spawned)(void *, MarvelStage01Id actor);
+    /* Same true GameObjectPoolManager path as other native local spawns.
+     * The exact Player runtime interface is checked before mapping. */
+    const MarvelStockActorPoolOps *pool;
+    bool (*require_player_actor)(void *,MarvelStage01Id actor);
     bool (*set_player_index)(void *, MarvelStage01Id actor, unsigned index);
     bool (*insert_seat_actor)(void *, MarvelStage01Id seat, MarvelStage01Id actor, bool first);
     bool (*sort_scene_seats)(void *); /* native ascending PlayerID, first addition only */

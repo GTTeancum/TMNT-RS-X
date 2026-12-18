@@ -22,3 +22,10 @@ GUID. Pool creation/authorship, active lock owner, true clock/GUID and
 virtual actor functions belong to the supplied native owners; no pooled
 actor is invented here. Network/editor variants are out of scope. The C
 and original notes were not built or executed.
+
+The native two-hero Story spawner now calls this shared pool path directly,
+with both source networking flags off, no requested GUID, constructor
+flag true and lane -1. It requires actual IPlayer before assigning index,
+seat mapping, SpawnIn and body prediction reset. It no longer has a
+second independent lifecycle driver; in particular the third SetScene
+belongs only to a previously uninitialized pooled object.
