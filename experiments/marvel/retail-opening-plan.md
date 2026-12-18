@@ -164,3 +164,18 @@ whether InternalHurt runs. The live result later reaches attacker
 OnAttackOutcome. The callback bridge intentionally excludes thrown,
 grab, projectile and multi-hit routes; no fixed damage or KO is
 injected at the collision stage.
+
+The effective-damage source uses the authored player-target override
+when present, remembers raw damage before multipliers, computes enemy
+elemental weakness and resistance in source order, and applies difficulty
+only when the live target is a player. Stagger/team-up then select the
+critical category, with the original element-4 and player immunity
+exceptions to the actual multiplier. It keeps category distinct from the
+floating damage and leaves integer application, hit result, knockback
+and KO to the original live damage callbacks. No damage proof or build
+during the source-only window.
+
+### Ordinary hit health and reinforcement (source only)
+`stock_hurt_health` covers the numeric portion of `Character.InternalHurt`, followed by the ordinary base extended-damage subtype's `Hurt` overloads. `InternalHurt` stores HP before the virtual call and uses the original **float** effective damage in its armor/no-KO guard. When that guard matches, its **local clone** replaces damage with HP−1; otherwise the instant-KO box replaces it with HP and separately hides the original attack-result's damage display. The virtual Hurt path computes effective damage **again** on the clone, then does the signed truncating conversion. Do not force HP to 1 or 0 after multipliers.
+
+Flag 4 zeroes the integer amount for the base subtype, whose immediate-damage virtual returns false. A positive reinforcement pool intercepts the amount before the ordinary HP/invulnerability gate, even on amount zero; damage does not spill through on a break. The damage taker can accept a zero hit and start configured hurt invulnerability. Its normal setter clamps HP in the underlying health stat. For a player the stat belongs to the selected hero, uses a one-HP floor in a prologue, and on an accepted hit updates that hero's recoverable previous-HP field and only resets the recovery timer if that field changes. The C seam does not replace player outer virtual behavior, subclass overrides, enemy combo/rewards, actual KO classification, reaction FSM, or the renderer. Engine/game sources: `DamageInfoEx.GetEffectiveDamage/SetDamage`, `Character.InternalHurt/Hurt/HurtReinforcedArmor/HealReinforcedArmor`, engine `DamageTaker.Hurt/StartInvulnerability`, `HealthStat.HP`, game `PlayerHealthStat.HP/HPToRecover`. Unbuilt and unwired.
