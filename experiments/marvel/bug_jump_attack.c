@@ -44,3 +44,31 @@ bool marvel_bug_jump_attack_dispatch(const MarvelJumpAttackOps *ops,void *ctx,
     }
     return true;
 }
+
+bool marvel_bug_jump_attack_animation(const MarvelJumpAnimationOps *ops,void *ctx,
+                                       MarvelJumpAnimationMotion a)
+{
+    if (!ops || !ops->play_base_attack_animation || !a.ordinary_local ||
+        !a.in_actual_jump_state || !a.current_attack_exists)
+        return false;
+    if (a.active_phase==1) {
+        if (!ops->full_reset_speed || !ops->full_reset_speed(ctx))
+            return false;
+    } else if (a.active_phase==2) {
+        if (!ops->set_speed || !ops->set_max_speed || !ops->set_acceleration ||
+            (a.facing_x!=-1 && a.facing_x!=1) ||
+            !isfinite(a.horizontal_impulse_speed) ||
+            !isfinite(a.horizontal_impulse_deceleration) ||
+            !isfinite(a.vertical_impulse_speed) || !isfinite(a.global_gravity_accel) ||
+            !isfinite(a.global_gravity_max_speed))
+            return false;
+        if (!ops->set_speed(ctx,a.horizontal_impulse_speed*(float)a.facing_x,
+                             0.0f,a.vertical_impulse_speed) ||
+            !ops->set_max_speed(ctx,0.0f,0.0f,a.global_gravity_max_speed) ||
+            !ops->set_acceleration(ctx,a.horizontal_impulse_deceleration,
+                                     a.horizontal_impulse_deceleration,
+                                     a.global_gravity_accel))
+            return false;
+    }
+    return ops->play_base_attack_animation(ctx);
+}

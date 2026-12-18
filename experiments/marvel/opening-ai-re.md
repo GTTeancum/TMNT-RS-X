@@ -117,3 +117,42 @@ set that flag. The lunge branch writes the shared acceleration setting
 to 120, replaces X speed using facing and keeps Y/Z speed, retains
 gravity, and zeros only X/Y max speed. The standalone C returns these
 commands; it is not the attack execution or actor collision.
+
+The terminal FinishAttack path is separate from BaseStateAttack exit.
+It clears the attack step and any spawn-attack flag, drops the target if
+movement cooldown is positive, rereads the active slot, releases the
+token there only if actually held, then releases the physical slot.
+The next state follows *live* target and ground/flying/pit state:
+Enemy Idle (7) with no target or unsupported air, Roaming (5) if it
+still has a target but no slot, Seeking (8) if a slot remains. The actual
+FSM transition invokes its own Exit synchronously; the helper does not
+fake a second exit or assume lack of a slot implies lack of cooldown.
+This bounded source excludes grudge/boss continuation.
+
+For the actual ordinary melee start, source order is per-entry cooldown
+write and priority reset, set current step to zero and current entry,
+resolve the actual first attack, clear selected-next choice and its
+timer, then enter the corresponding original FSM (9 melee or 24 jump).
+The same entry-scoped cooldown is distinct from the global enemy
+attack cooldown. Its Tick subtracts from positive cooldown even when it
+crosses zero; priority starts accumulating on a subsequent eligible entry.
+These calls are now separate source-only helpers, not wired into the old
+diagnostic and not compiled during the hold.
+
+The point of launch is the Enemy.PlayAttackAnimation override for
+JumpAttack **phase 2**, before the base loop clip starts. Phase 1 makes a
+full ResetSpeed (including displacement overrides/factors), not a launch.
+The authored jump's horizontal impulse speed/deceleration are 100/10,
+vertical impulse speed 390; zero Y, caps and Z acceleration are written
+from the live global gravity configuration in source order. Phase 3
+changes the clip without rewriting that motion. These are the attack
+impulses, not the separate AttackerVerticalMovement fields (disabled
+in this authored attack).
+
+For the two authored single-clip melee records (Attack1 and Attack3),
+the source update finishes a missing current attack or a qualifying
+finished animator clip; it does not use a fixed elapsed attack duration.
+The implementation deliberately accepts only the authored no-loop,
+no-recovery, no-live-homing path. Callback animation-name comparisons
+come from the actual armature, including empty/absent flags, rather than a
+guess about an attack's visually similar pose.

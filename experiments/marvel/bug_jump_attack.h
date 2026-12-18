@@ -37,4 +37,30 @@ typedef struct MarvelJumpAttackOps {
  * damage. Observer/command calls are synchronous like the source FSM. */
 bool marvel_bug_jump_attack_dispatch(const MarvelJumpAttackOps *ops,void *ctx,
                                      MarvelJumpAttackEvent ev,float dt);
+
+typedef struct MarvelJumpAnimationMotion {
+    unsigned active_phase;
+    bool in_actual_jump_state,current_attack_exists,ordinary_local;
+    int facing_x;
+    float horizontal_impulse_speed,horizontal_impulse_deceleration;
+    float vertical_impulse_speed;
+    float global_gravity_accel,global_gravity_max_speed;
+} MarvelJumpAnimationMotion;
+
+typedef struct MarvelJumpAnimationOps {
+    /* Stock ResetSpeed resets acceleration/speed/caps, override
+     * deceleration, scalar factor, acceleration factor and max factor. */
+    bool (*full_reset_speed)(void *);
+    bool (*set_speed)(void *,float,float,float);
+    bool (*set_max_speed)(void *,float,float,float);
+    bool (*set_acceleration)(void *,float,float,float);
+    bool (*play_base_attack_animation)(void *);
+} MarvelJumpAnimationOps;
+
+/* Bounded JumpAttack branch of the Enemy.PlayAttackAnimation override.
+ * Caller supplies actual authored attack impulses and the live global
+ * gravity settings, not the similarly named attacker-vertical fields. */
+bool marvel_bug_jump_attack_animation(const MarvelJumpAnimationOps *ops,void *ctx,
+                                       MarvelJumpAnimationMotion a);
+
 #endif
