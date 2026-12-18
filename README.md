@@ -4,6 +4,8 @@ A work-in-progress port of **Teenage Mutant Ninja Turtles: Shredder’s Revenge*
 
 TMNT-RS-X builds on [LiamTrader43’s TMN3DS reimplementation](https://github.com/LiamTrader43/TMN3DS). It keeps the upstream gameplay, menus, and stage logic and adapts rendering, audio, input, and storage for Xbox. This repository is for the Xbox port; Nintendo 3DS support lives upstream.
 
+![Original Xbox box art: full back, spine, and front sleeve](docs/screenshots/xbox-full-sleeve.jpg)
+
 ## Current status
 
 - Tested in xemu with 64 MiB of guest RAM: the original title menu, tutorial, character selection, Story intro, and several authored encounters in Episode 1, with game audio.
