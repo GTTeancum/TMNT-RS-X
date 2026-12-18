@@ -102,13 +102,19 @@ static bool type_index(Read *s,const char *const *names,size_t n,size_t *index)
 
 static bool read_cast(Read *s,MarvelCookedCutsceneCast *out)
 {
-    static const char *const kinds[]={PS "GameObjectCutsceneCastReadWriter",PS "PlayerCastReadWriter"};
+    static const char *const kinds[]={PS "GameObjectCutsceneCastReadWriter",PS "PlayerCastReadWriter",
+                                     PS "AnimationCutsceneCastReadWriter"};
     size_t index;
     if(!type_index(s,kinds,sizeof kinds/sizeof kinds[0],&index)) return false;
     out->kind=(MarvelCookedCutsceneCastType)index;
     if (!guid(s,&out->id)||!string(s,&out->name)||!flag(s,&out->start_visible)||
         !scalar(s,&out->alpha)||!string(s,&out->animation_set)||!flag(s,&out->horizontal_flipped)||
-        !scalars(s,out->initial_position,3)||!flag(s,&out->visible)||!scalars(s,out->position,3)||
+        !scalars(s,out->initial_position,3))
+        return false;
+    if (out->kind==MARVEL_COOKED_CAST_ANIMATION)
+        return scalars(s,out->position,3)&&flag(s,&out->render_flash_texture)&&
+               typed_text(s,PS "AnimationIDReadWriter",&out->start_animation)&&flag(s,&out->start_horizontal_flipped);
+    if (!flag(s,&out->visible)||!scalars(s,out->position,3)||
         !string(s,&out->start_animation)||!flag(s,&out->start_horizontal_flipped)||
         !scalars(s,out->start_position,3)||!string(s,&out->texture_path))
         return false;
@@ -122,7 +128,10 @@ static bool cutscene_action(Read *s,MarvelCookedCutsceneAction *a)
         PS "FollowPathActionReadWriter", PS "TeleportCutsceneActionReadWriter",
         PS "WaitCutsceneActionReadWriter", PS "SetActiveCutsceneActionReadWriter",
         PS "SetVisibilityCutsceneActionReadWriter", PS "PlaySFXCutsceneActionReadWriter",
-        PS "PlayAnimationCutsceneActionReadWriter", PS "PlayVoiceOverOnCharacterFromListReadWriter"
+        PS "PlayAnimationCutsceneActionReadWriter", PS "PlayVoiceOverOnCharacterFromListReadWriter",
+        PS "AlphaFadeCutsceneActionReadWriter", PS "ColorFadeCutsceneActionReadWriter",
+        PS "PlayMusicCutsceneActionReadWriter", PS "ScreenFadeCutsceneActionReadWriter",
+        PS "SetAlphaCutsceneActionReadWriter", PS "SetAnimColorCutsceneActionReadWriter"
     };
     size_t index;
     if (!type_index(s,kinds,sizeof kinds/sizeof kinds[0],&index)||
@@ -153,6 +162,16 @@ static bool cutscene_action(Read *s,MarvelCookedCutsceneAction *a)
         if(!flag(s,&a->u.voices.needs_alive)) return false;
         a->u.voices.count=read_count(s,5);
         return s->status==MARVEL_COOKED_ACTION_OK;
+    case MARVEL_COOKED_CUT_ALPHA_FADE:
+        return i32(s,&a->u.fade.mode)&&scalar(s,&a->u.fade.duration);
+    case MARVEL_COOKED_CUT_COLOR_FADE:
+        return scalar(s,&a->u.fade.duration)&&bits(s,4,a->u.fade.rgba);
+    case MARVEL_COOKED_CUT_PLAY_MUSIC:
+        return flag(s,&a->u.music.loop)&&typed_text(s,PS "MusicIDReadWriter",&a->u.music.id);
+    case MARVEL_COOKED_CUT_SCREEN_FADE:
+        return scalar(s,&a->u.fade.duration)&&bits(s,4,a->u.fade.rgba)&&i32(s,&a->u.fade.mode);
+    case MARVEL_COOKED_CUT_SET_ALPHA: return scalar(s,&a->u.alpha);
+    case MARVEL_COOKED_CUT_SET_ANIM_COLOR: return bits(s,4,a->u.rgba);
     }
     return malformed(s);
 }

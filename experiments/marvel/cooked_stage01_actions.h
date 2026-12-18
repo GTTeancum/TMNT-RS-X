@@ -3,7 +3,7 @@
 #include "cooked_scene_read.h"
 
 typedef enum MarvelCookedCutsceneCastType {
-    MARVEL_COOKED_CAST_GAME_OBJECT, MARVEL_COOKED_CAST_PLAYER
+    MARVEL_COOKED_CAST_GAME_OBJECT, MARVEL_COOKED_CAST_PLAYER, MARVEL_COOKED_CAST_ANIMATION
 } MarvelCookedCutsceneCastType;
 
 typedef struct MarvelCookedCutsceneCast {
@@ -12,7 +12,7 @@ typedef struct MarvelCookedCutsceneCast {
     MarvelCookedBytes name, animation_set, start_animation, texture_path;
     MarvelCookedBytes game_object_name;
     uint8_t player_id;
-    bool start_visible, horizontal_flipped, visible, start_horizontal_flipped;
+    bool start_visible, horizontal_flipped, visible, start_horizontal_flipped, render_flash_texture;
     float alpha, initial_position[3], position[3], start_position[3];
 } MarvelCookedCutsceneCast;
 
@@ -20,7 +20,9 @@ typedef enum MarvelCookedCutsceneActionType {
     MARVEL_COOKED_CUT_SPAWN_PLAYER, MARVEL_COOKED_CUT_TRANSLATE, MARVEL_COOKED_CUT_FOLLOW_PATH,
     MARVEL_COOKED_CUT_TELEPORT, MARVEL_COOKED_CUT_WAIT, MARVEL_COOKED_CUT_SET_ACTIVE,
     MARVEL_COOKED_CUT_SET_VISIBLE, MARVEL_COOKED_CUT_PLAY_SFX, MARVEL_COOKED_CUT_PLAY_ANIMATION,
-    MARVEL_COOKED_CUT_VO_FROM_LIST
+    MARVEL_COOKED_CUT_VO_FROM_LIST, MARVEL_COOKED_CUT_ALPHA_FADE, MARVEL_COOKED_CUT_COLOR_FADE,
+    MARVEL_COOKED_CUT_PLAY_MUSIC, MARVEL_COOKED_CUT_SCREEN_FADE, MARVEL_COOKED_CUT_SET_ALPHA,
+    MARVEL_COOKED_CUT_SET_ANIM_COLOR
 } MarvelCookedCutsceneActionType;
 
 typedef struct MarvelCookedCutsceneAction {
@@ -37,6 +39,10 @@ typedef struct MarvelCookedCutsceneAction {
         struct {MarvelCookedGuid animation_cast; MarvelCookedBytes id, fallback_name;
                 int32_t loop;} animation;
         struct {bool needs_alive; size_t count;} voices;
+        struct {bool loop; MarvelCookedBytes id;} music;
+        struct {float duration; int32_t mode; uint8_t rgba[4];} fade;
+        uint8_t rgba[4];
+        float alpha;
         MarvelCookedBytes sound;
         float duration;
         bool flag;
