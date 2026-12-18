@@ -16,7 +16,7 @@ typedef struct MarvelBaseAttackOps {
     bool (*update_target)(void *);
     bool (*face_current_target)(void *);
     bool (*start_current_attack)(void *,bool /* moving */,unsigned /* data type */,
-                                 bool /* homing */,bool /* skip to attack phase */);
+                                 bool /* homing */,unsigned /* attack phase, 1 antic */);
     bool (*set_interrupted)(void *,bool);
     bool (*update_attack)(void *,float,unsigned,bool *finished);
     bool (*finish_attack)(void *);

@@ -21,7 +21,7 @@ bool marvel_bug_base_attack_dispatch(const MarvelBaseAttackOps *ops,void *ctx,
                 return false;
         }
         return ops->start_current_attack && ops->set_interrupted &&
-               ops->start_current_attack(ctx,false,0,true,true) &&
+               ops->start_current_attack(ctx,false,0,true,1) &&
                ops->set_interrupted(ctx,true);
     case MARVEL_BASE_ATTACK_TICK: {
         bool finished=false;
