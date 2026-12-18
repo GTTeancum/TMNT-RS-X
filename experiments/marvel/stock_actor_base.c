@@ -47,6 +47,26 @@ bool marvel_stock_actor_scene_set(MarvelStockActorBase *a,MarvelStockSceneRegist
     return !next||marvel_stock_scene_register(next,a->authored->common.id,a->id);
 }
 
+static void sync_animation_coordinates(MarvelStockActorBase *a,MarvelRingPoint position)
+{
+    const MarvelRingPoint offset=a->animation_offset;
+    const float y=position.y+offset.y,z=position.z+offset.z;
+    a->animator_position_x=position.x+offset.x;
+    a->animator_position_y=y-z;
+}
+
+bool marvel_stock_actor_base_set_position(MarvelStockActorBase *a,MarvelRingPoint p)
+{
+    if (!a||!isfinite(p.x)||!isfinite(p.y)||!isfinite(p.z)) return false;
+    if (p.x!=a->position.x||p.y!=a->position.y||p.z!=a->position.z) {
+        a->position=p;
+        a->dirty=true;
+    }
+    if (!a->initialized) a->initial_position=p;
+    if (a->has_actor_seed) sync_animation_coordinates(a,p);
+    return !a->has_body||marvel_stock_rigid_body_set_position(&a->body,&a->displacement,a->position);
+}
+
 static bool reset_rigid(MarvelStockActorBase *a,MarvelStockActorBaseEffect emit,void *x)
 {
     a->body.previous=a->body.intermediate=a->body.p;
@@ -93,14 +113,15 @@ bool marvel_stock_actor2d_reset(MarvelStockActorBase *a,bool visibility_group,
     if (!emit(x,a,MAS_SET_HORIZONTAL_FLIP)||!emit(x,a,MAS_CLEAR_NETWORK_LINK_AND_DYNAMIC_PRIORITY)||
         !emit(x,a,MAS_CLEAR_HIT_HISTORY_HANDOFF))
         return false;
-    a->position=a->initial_position;
-    if (!emit(x,a,MAS_SET_ACTUAL_POSITION)||
+    if (!marvel_stock_actor_base_set_position(a,a->initial_position)||
+        !emit(x,a,MAS_SET_ACTUAL_POSITION)||
         (a->scene_registry&&!emit(x,a,MAS_INVALIDATE_ACTUAL_COLLISION))||
         !emit(x,a,MAS_RESET_ANIMATOR))
         return false;
     a->animation_enabled=a->animation_on_start;
     if (!emit(x,a,MAS_RESET_VISIBILITY)) return false;
     a->flip=!a->face_right_on_start;
+    sync_animation_coordinates(a,a->position);
     if (!emit(x,a,MAS_SET_HORIZONTAL_FLIP)||!emit(x,a,MAS_SYNC_INITIAL_ANIMATOR_POSITION_COLOR))
         return false;
     a->body.time_off_ground=0.0f;
@@ -113,7 +134,7 @@ bool marvel_stock_actor2d_reset(MarvelStockActorBase *a,bool visibility_group,
             if (!emit(x,a,MAS_RESET_LINKED_BODY)) return false;
         }
         a->body.fall_through=false;
-        a->body.p=a->position;
+        if (!marvel_stock_rigid_body_set_position(&a->body,&a->displacement,a->position)) return false;
         a->body.displacement_enabled=true;
     }
     return true;

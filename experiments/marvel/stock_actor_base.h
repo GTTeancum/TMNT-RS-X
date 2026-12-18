@@ -9,7 +9,9 @@ typedef struct MarvelStockActorBase {
     const MarvelStage01TypedActor *authored;
     MarvelStage01Id id;
     MarvelStockSceneRegistry *scene_registry;
-    MarvelRingPoint initial_position,position;
+    MarvelRingPoint initial_position,position,animation_offset;
+    float animator_position_x,animator_position_y;
+    bool dirty;
     bool start_active,active,activate_by_screen,flip,disposed,initialized;
     bool has_body,has_actor_seed,face_right_on_start;
     bool animation_on_start,reenable_messages_on_play,animation_enabled;
@@ -33,6 +35,10 @@ typedef bool (*MarvelStockActorBaseEffect)(void *,MarvelStockActorBase *,MarvelS
 bool marvel_stock_actor_seed(MarvelStockActorBase *,const MarvelStage01TypedCatalog *,
                              const MarvelStage01TypedActor *,MarvelStage01Id);
 bool marvel_stock_actor_scene_set(MarvelStockActorBase *,MarvelStockSceneRegistry *);
+/* The ordinary base virtual chain, using the actual current AnimationOffset
+ * and shared rigid position setter. Source-only; special derived setters
+ * must still run their real overrides. */
+bool marvel_stock_actor_base_set_position(MarvelStockActorBase *,MarvelRingPoint);
 bool marvel_stock_actor2d_init(MarvelStockActorBase *,MarvelStockActorBaseEffect,void *);
 bool marvel_stock_actor2d_reset(MarvelStockActorBase *,bool is_visibility_activation_group,
                                  MarvelStockActorBaseEffect,void *);
