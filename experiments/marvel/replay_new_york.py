@@ -3,7 +3,7 @@
 Requires Python 3 and libarchive.so.13 (Linux). Build the adjacent C selector:
   cc -std=c99 -shared -fPIC wave_rules.c -o /tmp/libwave_rules.so
 Then run this script with your own 7z archive and that library.
-The comparison models authority reset, not intro execution or spawn timing.
+The comparison exercises C authority reset, not intro execution or spawn timing.
 """
 
 import ctypes as C, zlib, re, struct
@@ -140,11 +140,16 @@ def compare(blocks, library, inject_mismatch=False):
  find=native.marvel_find_wave
  find.argtypes=[C.POINTER(WaveRule),C.c_size_t,C.c_size_t,C.c_int]
  find.restype=C.c_size_t
+ reset=native.marvel_reset_wave_rules
+ reset.argtypes=[C.POINTER(WaveRule),C.c_size_t,C.c_int,C.c_bool]
+ reset.restype=None
  counts=Counter(); checks=0
  for (block,waves),(seats,tier),mode in product(blocks,[(1,1),(2,2),(3,2),(4,4)],('raw-selector','after-authoritative-reset')):
   n=len(waves)
   if tierfn(seats,4,False,0)!=tier: raise ParseError(f'{seats} seats: native tier resolution mismatch')
-  arr=(WaveRule*n)(*(WaveRule(w.mask,w.start_active,mode=='after-authoritative-reset' and w.start_active and not w.mask&tier) for w in waves))
+  arr=(WaveRule*n)(*(WaveRule(w.mask,w.start_active,False) for w in waves))
+  if mode=='after-authoritative-reset':
+   reset(arr,n,tier,True)
   expected=oracle(waves,tier,mode)
   if inject_mismatch:
    expected=[n]+expected
