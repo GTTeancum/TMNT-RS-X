@@ -7,7 +7,9 @@ marvel_camblock_policy.c
 marvel_camblock_midpoint.c
 marvel_delta_vault.c
 marvel_delta_vault_catalog.c
+marvel_flight_delta.c
 marvel_mission_gate.c
 marvel_mission_catalog_gate.c
+marvel_native_spawn_binding.c
 marvel_native_spawn_ops.c
 marvel_partner_policy.c
