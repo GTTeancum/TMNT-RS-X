@@ -22,3 +22,8 @@ This is a report of direct managed call sites found in the owned Game and ParisE
 ## Existing state is not a typed outcome
 
 TMNT player.c:8757+ reacts to #74 by filling Scene.levelCompleted, counters and score; game.c:2758–2810 consumes that snapshot for ordinary successful Story save/music, then separately handles levelCompletionRequested and HUD/show/end progression. LevelCompleteInfo only carries time, hits, streak and KOs and can't represent the original failure payload. Native GameOver skips that success pipeline. The shared load/room/stage lifecycle, native frame phases, HUD display and eventual transition can remain owners, but need a selected-product issuing hook, exact supported outcome inputs, real result envelope/filter, linked result→StageData→GameInfo sequencing and no fallback defaults. Challenge fan-out, product XP/reward, missing publishers and stage/profile identity remain open. No implementation, new mode, builds, runs, tests or pushes.
+
+The common authoritative Enemy KO insertion gap and explicit coverage
+limits are now described in [Global KO ingress](marvel-global-ko-ingress.md).
+Do not build a result total from player-credit counters or publish it as
+complete while separate real boss and custom producers are unbound.
