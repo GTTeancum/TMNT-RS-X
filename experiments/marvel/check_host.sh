@@ -44,6 +44,7 @@ build_test story_result MARVEL_STORY_RESULT_TEST
 build_test combat_overlap MARVEL_COMBAT_OVERLAP_TEST
 build_test animation_step MARVEL_ANIMATION_STEP_TEST
 build_test single_hit MARVEL_SINGLE_HIT_TEST
+build_test team_swap MARVEL_TEAM_SWAP_TEST
 
 if [ -z "$archive" ]; then
     printf '%s\n' 'Synthetic checks passed. Owned-data checks not requested.'
@@ -54,6 +55,7 @@ build_shared wave_rules
 build_shared combat_overlap
 build_shared animation_step
 build_shared single_hit
+build_shared team_swap
 python3 replay_new_york.py "$archive" "$work/libwave_rules.so"
 expect_failure 'FAIL:' python3 replay_new_york.py "$work/missing.7z" "$work/libwave_rules.so"
 expect_failure 'C returned' python3 replay_new_york.py "$archive" "$work/libwave_rules.so" --inject-mismatch
@@ -77,4 +79,7 @@ with open(sys.argv[2], "w", encoding="utf-8") as f:
     json.dump(data, f)
 PY
 expect_failure 'fixture shape did not match' run_combat "$work/altered.json"
-printf '%s\n' 'Owned-data checks and both suites of negative controls passed.'
+python3 replay_ground_swap.py "$archive" "$work/libteam_swap.so"
+expect_failure 'FAIL:' python3 replay_ground_swap.py "$work/missing.7z" "$work/libteam_swap.so"
+expect_failure 'in-window' python3 replay_ground_swap.py "$archive" "$work/libteam_swap.so" --inject-mismatch
+printf '%s\n' 'Owned-data checks and negative controls passed.'
