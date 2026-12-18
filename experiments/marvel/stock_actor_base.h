@@ -1,0 +1,39 @@
+#ifndef MARVEL_STOCK_ACTOR_BASE_H
+#define MARVEL_STOCK_ACTOR_BASE_H
+#include "cooked_stage01_catalog.h"
+#include "stock_displacement.h"
+#include "stock_scene_registry.h"
+#include "stock_actor_fsm.h"
+
+typedef struct MarvelStockActorBase {
+    const MarvelStage01TypedActor *authored;
+    MarvelStage01Id id;
+    MarvelStockSceneRegistry *scene_registry;
+    MarvelRingPoint initial_position,position;
+    bool start_active,active,activate_by_screen,flip,disposed,initialized;
+    bool has_body,has_actor_seed,face_right_on_start;
+    bool animation_on_start,reenable_messages_on_play,animation_enabled;
+    MarvelRingRect collision_box;
+    int camera_x_offset,camera_y_offset;
+    MarvelCookedBytes animation_set_path;
+    MarvelSoloBody body;
+    MarvelStockDisplacement displacement;
+    MarvelStockFsm fsm;
+} MarvelStockActorBase;
+
+typedef enum MarvelStockActorBaseStep {
+    MAS_CREATE_BODY,MAS_REGISTER_FSM_STATES,MAS_INIT_OBJECT_DEFAULTS,MAS_INIT_ANIMATOR_AND_MESSAGES,
+    MAS_RESET_PERSISTABLE,MAS_SET_ACTIVE,MAS_SET_HORIZONTAL_FLIP,MAS_CLEAR_NETWORK_LINK_AND_DYNAMIC_PRIORITY,
+    MAS_CLEAR_HIT_HISTORY_HANDOFF,MAS_SET_ACTUAL_POSITION,MAS_INVALIDATE_ACTUAL_COLLISION,
+    MAS_RESET_ANIMATOR,MAS_RESET_VISIBILITY,MAS_SYNC_INITIAL_ANIMATOR_POSITION_COLOR,
+    MAS_RESET_LINKED_BODY,MAS_INVALIDATE_BODY_AND_OBJECT
+} MarvelStockActorBaseStep;
+typedef bool (*MarvelStockActorBaseEffect)(void *,MarvelStockActorBase *,MarvelStockActorBaseStep);
+
+bool marvel_stock_actor_seed(MarvelStockActorBase *,const MarvelStage01TypedCatalog *,
+                             const MarvelStage01TypedActor *,MarvelStage01Id);
+bool marvel_stock_actor_scene_set(MarvelStockActorBase *,MarvelStockSceneRegistry *);
+bool marvel_stock_actor2d_init(MarvelStockActorBase *,MarvelStockActorBaseEffect,void *);
+bool marvel_stock_actor2d_reset(MarvelStockActorBase *,bool is_visibility_activation_group,
+                                 MarvelStockActorBaseEffect,void *);
+#endif
