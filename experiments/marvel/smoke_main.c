@@ -10,6 +10,8 @@ int marvel_smoke_single_hit(void);
 int marvel_smoke_team_swap(void);
 int marvel_smoke_ground_walk(void);
 int marvel_smoke_enemy_combat_gate(void);
+int marvel_smoke_enemy_range(void);
+int marvel_smoke_enemy_seek(void);
 struct check { const char *name; int (*run)(void); };
 int main(void)
 {
@@ -22,7 +24,9 @@ int main(void)
         {"single hit", marvel_smoke_single_hit},
         {"grounded team swap", marvel_smoke_team_swap},
         {"neutral ground walk", marvel_smoke_ground_walk},
-        {"enemy dispatch and hurt clock", marvel_smoke_enemy_combat_gate}
+        {"enemy dispatch and hurt clock", marvel_smoke_enemy_combat_gate},
+        {"enemy range and slot gate", marvel_smoke_enemy_range},
+        {"enemy seek and braking", marvel_smoke_enemy_seek}
     };
     unsigned count = sizeof checks / sizeof checks[0];
     unsigned failed = 0;
