@@ -53,16 +53,16 @@ typedef enum MarvelRunEffectKind {
     MARVEL_RUN_BOUNDARY_X,
     MARVEL_RUN_PASSIVE_SPEED,
     MARVEL_RUN_CLEAR_TARGET,
-    MARVEL_RUN_SET_SEEK,
+    MARVEL_RUN_SET_SEEK, /* renderer-independent world XY; reset old direction overrides */
     MARVEL_RUN_CLEAR_SEEK,
-    MARVEL_RUN_MOVE, /* replace XY speed target/acceleration; preserve both Z components */
+    MARVEL_RUN_MOVE, /* value.x/y target; value.z accel for X and Y; leave Z untouched */
     MARVEL_RUN_SET_FACING,
     MARVEL_RUN_START_NESTED_IDLE,
     MARVEL_RUN_START_FIXED_ATTACK, /* fixed actor attack, at current XYZ, no chooser */
     MARVEL_RUN_IGNORE_REPLICATED_POSITION,
     MARVEL_RUN_UPDATE_SPAWN_FLOOR, /* force if enabled=true; actual floor callback below */
     MARVEL_RUN_ENABLE_PLAYFIELD,
-    MARVEL_RUN_REQUEST_PENDING,    /* real ChangeState, must synchronously call outer_exit */
+    MARVEL_RUN_REQUEST_IDLE,    /* real ChangeState(7), synchronously call outer_exit */
     MARVEL_RUN_INITIAL_COOLDOWN,
     MARVEL_RUN_ENABLE_CAMERA_COLLISION,
     MARVEL_RUN_COMBAT_TRIGGER,     /* DoTriggerHandleEvent(4), not an attack or wave admission */

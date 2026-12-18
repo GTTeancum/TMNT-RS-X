@@ -83,3 +83,5 @@ wave timer; with a valid matching Silver Surfer voice it still routes
 the real shared random call and actual indexed playback callback.
 The composition no longer accepts an invented Finished boolean from
 external audio timing. This code is unbuilt and unwired to devices.
+
+Outer spawn completion correction: ordinary no-attack RunIn and the garbage actor's ordinary sequence exit request **Enemy Idle (state 7)**. Hidden0, wait-camera1, wait-visibility2, Spawning3, Pending4, Roaming5, Move6 and Idle7 are distinct engine registrations. Idle may then switch to Pending4 on a later real Tick if it lacks a target; the source seam must not preselect Pending from the spawn completion. No earlier pinned diagnostic run proves this behavior.

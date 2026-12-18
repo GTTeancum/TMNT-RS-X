@@ -217,7 +217,7 @@ static bool exhausted(MarvelEatGarbageBug *s, const MarvelEatEnvironment *e)
     /* The previously waiting Jump action is already skipped: don't call its
      * Stop merely because it completed. Preserve source ignore flag behavior. */
     return !v.body.authority || v.body.outer_changed ||
-           flag(s, e, MARVEL_EAT_REQUEST_PENDING, true);
+           flag(s, e, MARVEL_EAT_REQUEST_IDLE, true);
 }
 
 bool marvel_eat_outer_tick(MarvelEatGarbageBug *s, const MarvelEatEnvironment *e,

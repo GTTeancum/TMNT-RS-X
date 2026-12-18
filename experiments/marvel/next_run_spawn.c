@@ -270,7 +270,7 @@ bool marvel_run_spawn_outer_tick(MarvelRunSpawn *s, const MarvelRunEnvironment *
     if (!restore_playfield(s, e) || !observe(s, e, &v))
         return false;
     return s->outer_exit_seen || !v.authority || v.outer_changed ||
-           flag(s, e, MARVEL_RUN_REQUEST_PENDING, true);
+           flag(s, e, MARVEL_RUN_REQUEST_IDLE, true);
 }
 
 bool marvel_run_camera_collision_ready(const MarvelRunActorView *v)
