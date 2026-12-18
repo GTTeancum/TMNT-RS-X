@@ -17,3 +17,7 @@ the runtime does not import or embed the managed settings reader.
 The [local handoff](marvel-arcade-launch-local.md) consumes the separately
 resolved typed stage, real ActiveProfile and registered players. It is
 not a fallback start-stage entry or network path.
+
+[DoubleHP's existing combat owners](marvel-arcade-enemy-hp.md) stay
+distinct: ordinary Enemy restores its own baseline; Boss and the hands
+use separate authored player-count rules at their actual lifecycle sites.
