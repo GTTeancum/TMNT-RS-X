@@ -76,3 +76,7 @@ live ordered settings/clock association, original state ID resolution,
 selected subclass modifier context and the owner getters above. No ring
 claim, stored chooser state, damage/launch/animation, build, test,
 export or push was performed.
+
+[Ground-clock production](marvel-enemy-ground-clock-owner.md) is also
+source-specific. Use the same existing Character field at its original
+phase, not a second timer or a new collision probe.
