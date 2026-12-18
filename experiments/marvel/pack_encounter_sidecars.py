@@ -25,7 +25,7 @@ def save_new(path, data):
         f.write(data)
 
 
-def pack(archive, fixture_path, out, walk=False):
+def pack(archive, fixture_path, out, walk=False, walk_visuals=False):
     target = out.resolve(strict=True)
     if not target.is_dir() or any(
         (p / ".git").is_file() or (p / ".git" / "HEAD").is_file()
@@ -34,7 +34,8 @@ def pack(archive, fixture_path, out, walk=False):
         raise ValueError("output must be a private existing directory outside a Git worktree")
     sprite_file, scene_file = target / "frames.mvf", target / "encounter.mvc"
     walk_file = target / "walk.mvw"
-    if any(p.exists() or p.is_symlink() for p in (sprite_file, scene_file, walk_file)):
+    anim_file = target / "walk_anim.mva"
+    if any(p.exists() or p.is_symlink() for p in (sprite_file, scene_file, walk_file, anim_file)):
         raise FileExistsError("refusing to overwrite a sidecar")
     if not 0 < fixture_path.stat().st_size <= 1024 * 1024:
         raise ValueError("invalid combat fixture size")
@@ -88,8 +89,36 @@ def pack(archive, fixture_path, out, walk=False):
     pages.append(page([layer("bug", "Idle", 0)]))
     pages.append(page([layer("bug", "Hitstun", 0)]))
     pages.append(page([layer("cap", "Idle", 0), layer("cap", "IdleShield", 0)]))
+    visual = None
+    if walk_visuals:
+        if not walk:
+            raise ValueError("walk visuals require authored motion settings")
+        lengths, durations = [], []
+        for hero in ("spider", "cap"):
+            for name in ("Walkstart", "Walk"):
+                clip_frames = data[hero]["animations"][name]["frames"]
+                if not 0 < len(clip_frames) <= 8:
+                    raise ValueError("walking sequence outside viewer bounds")
+                lengths.append(len(clip_frames))
+                for i, frame in enumerate(clip_frames):
+                    dt = frame["duration_s"]
+                    if not math.isfinite(dt) or not 0 < dt <= 4:
+                        raise ValueError("invalid authored locomotion duration")
+                    art = [layer(hero, name, i)]
+                    if hero == "cap":
+                        shield = data[hero]["animations"][name+"Shield"]["frames"]
+                        if len(shield) != len(clip_frames) or shield[i]["duration_s"] != dt:
+                            raise ValueError("shield overlay not synchronized")
+                        art.append(layer(hero, name+"Shield", i))
+                    pages.append(page(art))
+                    durations.append(dt)
+        if len(pages) > 32:
+            raise ValueError("walking sprites exceed the sidecar page cap")
+        visual = struct.pack("<4s4H", b"MVA1", *lengths) + b"".join(
+            struct.pack("<f", dt) for dt in durations
+        )
     sprites = struct.pack("<4sHH", b"MVF1", len(pages), 0) + b"".join(pages)
-    meta = struct.pack("<4sHH6i6fi", b"MVC1", len(frames), 0,
+    meta = struct.pack("<4sHH6i6fi", b"MVC1", len(frames), int(walk_visuals),
                        victim_x, 123, *hurt, *attack["depth"], *bug["attack"]["depth"],
                        attack["base_damage"], config["input_buffer_s"], config["energy_cost"])
     for f in frames:
@@ -113,7 +142,7 @@ def pack(archive, fixture_path, out, walk=False):
             heroes[0]["acceleration"], heroes[1]["acceleration"])
     written = []
     try:
-        for path, blob in [(sprite_file, sprites), (scene_file, meta), (walk_file, movement)]:
+        for path, blob in [(sprite_file, sprites), (scene_file, meta), (walk_file, movement), (anim_file, visual)]:
             if blob is not None:
                 save_new(path, blob)
                 written.append(path)
@@ -129,9 +158,10 @@ def main():
     for key in ("archive", "fixture", "out"):
         p.add_argument(key, type=Path)
     p.add_argument("--walk", action="store_true", help="also recover authored neutral walk input")
+    p.add_argument("--walk-visuals", action="store_true", help="add recovered walk-start and loop sprite pages")
     a = p.parse_args()
     try:
-        pack(a.archive, a.fixture, a.out, a.walk)
+        pack(a.archive, a.fixture, a.out, a.walk, a.walk_visuals)
     except (OSError, EOFError, ValueError, IndexError, KeyError, TypeError, struct.error) as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1
