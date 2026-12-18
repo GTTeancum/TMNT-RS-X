@@ -32,3 +32,8 @@ candidate correction at the already existing native Dead tick's one timer
 advance. It does not implement a provider, death-entry effects, or
 projectile materialization. Leave disabled until the true class and native
 callback equivalence are established.
+
+The [no-bounce wall response](marvel_shot_projectile_wall_response.h) is
+only the verified post-contact policy. It preserves true authority/arming
+gates and source ground-stop/typed animation behavior. It does not provide
+native collision-prefix parity or select an unverified projectile.

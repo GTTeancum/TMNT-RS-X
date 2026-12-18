@@ -31,3 +31,9 @@ recognizes the second infinite-hit ID only in an exclusive Marvel build.
 It preserves normal native hit history/delays and the distinction between
 history classification and attack-ID allocation. It is still unapplied,
 and neither real direct damage nor typed status ownership is established.
+
+The [read-only effective-damage bridge](marvel_effective_damage_provider.h)
+uses one small Marvel-specific numeric policy. It requires the actual
+mutable typed hit, effective damage type, real victim/owner and authored
+settings. It neither overwrites raw accumulated damage nor supplies a
+second hit engine.

@@ -10,6 +10,7 @@ marvel_corps_seen.c
 marvel_cosmic_hold_policy.c
 marvel_delta_vault.c
 marvel_direct_shield_policy.c
+marvel_effective_damage_provider.c
 marvel_flight_delta.c
 marvel_fixed_hero_slot.c
 marvel_health_attachment.c
@@ -46,3 +47,4 @@ marvel_title_participant_publish.c
 marvel_web_arc.c
 marvel_web_entry.c
 marvel_webpull_contact.c
+stock_effective_damage.c
