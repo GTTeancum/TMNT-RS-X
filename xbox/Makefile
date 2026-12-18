@@ -11,6 +11,7 @@ check:
 	$(PYTHON) tools/prepare.py --root "$(GAME_ROOT)" $(if $(filter 1,$(LOCAL_COOP)),--local-coop)
 	bash tools/host-check.sh
 	$(PYTHON) tools/test-pack-xbox-data.py
+	$(PYTHON) tools/test-install-check.py
 sdk-libs:
 	@test -n "$(NXDK_DIR)" || { echo 'Set NXDK_DIR to your nxdk checkout.' >&2; exit 2; }
 	$(MAKE) -C "$(NXDK_DIR)/samples/sdl" NXDK_DIR="$(NXDK_DIR)" all

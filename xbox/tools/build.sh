@@ -37,11 +37,13 @@ shared=("${flags[@]}" -O1 -D__3DS__ "${includes[@]}" -include "$x/compat/posix.h
 objects=(); skip='^(libctru_apt|crash|drawcall|pal)$'; n=0
 for f in "$stage"/source/*.c; do
   k=$(basename "$f" .c); [[ $k =~ $skip ]] && continue
-  nxdk-cc "${shared[@]}" -c "$f" -o "$obj/$k.obj"; objects+=("$obj/$k.obj"); n=$((n+1))
+  entry=()
+  [[ $k != main ]] || entry=(-Dmain=tmnxGameMain)
+  nxdk-cc "${shared[@]}" "${entry[@]}" -c "$f" -o "$obj/$k.obj"; objects+=("$obj/$k.obj"); n=$((n+1))
 done
 [[ $n == 60 ]]
 platform=("${flags[@]}" -O2 -DXBOX "${includes[@]}" -I"$sdl/include" -I"$x/render" -I"$x/sound")
-for k in xbox_fs decimal; do nxdk-cc "${platform[@]}" -c "$x/src/$k.c" -o "$obj/$k.obj"; objects+=("$obj/$k.obj"); done
+for k in xbox_fs decimal install-check install-entry; do nxdk-cc "${platform[@]}" -c "$x/src/$k.c" -o "$obj/$k.obj"; objects+=("$obj/$k.obj"); done
 nxdk-cc "${flags[@]}" -O2 -fno-builtin -c "$x/src/memory.c" -o "$obj/memory.obj"
 nxdk-cc "${platform[@]}" "${coop_usb_include[@]}" -O1 -DTMNX_ADAPTIVE_SCANOUT -c "$x/src/runtime.c" -o "$obj/runtime.obj"
 nxdk-cc "${platform[@]}" -D__3DS__ -O1 -DTMNX_TD_TARGET -DTMNX_A8_DEPTH_EXPERIMENT -DTMNX_RASTER_LANES -DTMNX_SHADER_TABLE -DTMNX_DEPTH_LANES -c "$x/render/render.c" -o "$obj/render.obj"

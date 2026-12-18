@@ -10,7 +10,7 @@ From the repository root on Linux, with Python 3, GNU Make, GNU patch and a C co
 make -C xbox check
 ```
 
-This checks all 171 original `source/` and `include/` files against [the upstream revision](https://github.com/LiamTrader43/TMN3DS/tree/8df30cbeaa3f6d7d733ec429f1e96e21a118225c), applies the Xbox-only patch to a temporary tree, and runs synthetic display, audio mixer and audio-device ownership tests. It does not launch a game or measure frame rate.
+This checks all 171 original `source/` and `include/` files against [the upstream revision](https://github.com/LiamTrader43/TMN3DS/tree/8df30cbeaa3f6d7d733ec429f1e96e21a118225c), applies the Xbox-only patch to a temporary tree, and runs synthetic platform, data-packer and install-preflight tests. It does not launch a game or measure frame rate.
 
 ## Build the executable
 
@@ -26,7 +26,7 @@ make -C xbox sdk-libs
 make -C xbox
 ```
 
-The local code-only output is `xbox/build/disc/default.xbe`. The XBE mounts authored data read-only at `D:\TMN3DS\`. Use the upstream Data Builder with your own supported Windows copy; do not distribute its output. The engine checkout is unchanged, and the adapter build does not patch the nxdk checkout (the SDK’s own build creates its libraries there). There is no endorsed console installation procedure or released XBE at this stage.
+The local code-only output is `xbox/build/disc/default.xbe`. The XBE mounts authored data read-only at `D:\TMN3DS\`. Use the upstream Data Builder with your own supported Windows copy; do not distribute its output. The engine checkout is unchanged, and the adapter build does not patch the nxdk checkout (the SDK’s own build creates its libraries there). There is no released XBE; the install below is for a local developer build.
 
 ## Prepare your own data
 
@@ -37,6 +37,47 @@ python3 xbox/tools/pack-xbox-data.py /path/to/builder-output/3ds/TMN3DS xbox/bui
 ```
 
 Run the local executable build first to create `xbox/build/disc`. The packer preserves the data tree, copies other files byte-for-byte and re-encodes only eligible indexed sprite or stage sheets whose decoded texels are identical. It never overwrites the input or merges into an existing output directory. The resulting directory still contains copyrighted game data: keep it local, not in Git or a public release. A successful pack does not by itself establish any episode works on Xbox.
+
+## Clean install and Story saves
+
+1. Build the XBE and prepare the Xbox data as above. Do not point the Xbox packer at the raw PC install.
+2. For a homebrew-capable original Xbox, copy the local build folder to a folder
+   such as `F:\Games\TMNT-RS-X` and launch `default.xbe` through your dashboard.
+   In xemu, use that same folder as the root of a local XISO and use a separately
+   configured test HDD. Do not put the private game data in Git.
+3. Confirm the resulting layout, with no extra `3ds` directory or nested second
+   `TMN3DS` folder:
+
+   ```text
+   TMNT-RS-X/
+     default.xbe
+     TMN3DS/
+       menu/
+       stage/
+       ...other prepared data directories...
+   ```
+
+A normal start enters the original opening/title flow. If a required menu or
+overworld file is missing, unreadable or fails its basic format check, the launcher
+names the first affected file and stops before loading or modifying saves.
+Correct the layout or rebuild the data from your PC copy, then relaunch.
+The preflight checks for string and character records in `menu/Frontend.txt`,
+checks the `TMNU` header and control count in `menu/MainMenu.mnu`,
+`menu/CharacterSelect.mnu` and `menu/WorldMap.mnu`, and checks the stage header
+and version in `stage/WorldMap.stg`. It also checks that `worldmap.txt` at the
+data root contains a waypoint record with at least 16 tab-separated fields.
+It does not validate the whole map, linked assets, or optional DLC.
+
+The current developer build keeps Story progress in
+`E:\UDATA\544D4E01\story.sav`, separate from the read-only data folder. Keep
+that directory when updating your install. For clean-install testing, use a
+fresh test HDD rather than deleting or replacing anyone's existing save. The
+original game writes progress at its existing save points; reaching a stage
+without hitting a save point is not a persistence test. To check a saved
+unlock, exit the title entirely, relaunch, choose **Story → Continue**, pick a
+hero, and verify the current node and the route to Episode 2 on the map
+without entering that episode. A locally seeded completion can exercise
+write/resume but does not verify the Episode 1 playthrough or results screen.
 
 ## What changes on Xbox
 
