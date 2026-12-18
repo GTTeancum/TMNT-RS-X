@@ -37,6 +37,8 @@ typedef struct MarvelStockActorListOps {
     bool (*list_resized_notification)(void *);
 } MarvelStockActorListOps;
 
+bool marvel_stock_actor_list_insert(MarvelStockActorList *,const MarvelStockActorListOps *,
+                                   size_t,MarvelStockActorRow *,bool);
 bool marvel_stock_actor_list_add(MarvelStockActorList *,const MarvelStockActorListOps *,
                                 MarvelStockActorRow *,bool loading_base_scenes);
 bool marvel_stock_actor_list_at(void *,size_t,MarvelStage01Id *);

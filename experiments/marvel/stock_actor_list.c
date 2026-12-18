@@ -13,14 +13,22 @@ static void remove_index(MarvelStockActorList *l,size_t i)
     l->rows[l->count]=NULL;
 }
 
+bool marvel_stock_actor_list_insert(MarvelStockActorList *l,const MarvelStockActorListOps *o,
+                                   size_t i,MarvelStockActorRow *row,bool loading_base_scenes)
+{
+    if(!storage(l)||!o||!o->set_scene||!o->set_base_scene_object||!row||
+       i>l->count||l->count==l->capacity) return false;
+    if(i<l->count) memmove(l->rows+i+1,l->rows+i,(l->count-i)*sizeof *l->rows);
+    l->rows[i]=row;
+    ++l->count;
+    return o->set_scene(o->ctx,row->actor)&&
+           o->set_base_scene_object(o->ctx,row->actor,loading_base_scenes);
+}
+
 bool marvel_stock_actor_list_add(MarvelStockActorList *l,const MarvelStockActorListOps *o,
                                 MarvelStockActorRow *row,bool loading_base_scenes)
 {
-    if(!storage(l)||!o||!o->set_scene||!o->set_base_scene_object||!row||l->count==l->capacity)
-        return false;
-    l->rows[l->count++]=row;
-    return o->set_scene(o->ctx,row->actor)&&
-           o->set_base_scene_object(o->ctx,row->actor,loading_base_scenes);
+    return l&&marvel_stock_actor_list_insert(l,o,l->count,row,loading_base_scenes);
 }
 
 size_t marvel_stock_actor_list_count(void *ctx)
