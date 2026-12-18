@@ -10,6 +10,7 @@ marvel_delta_vault_catalog.c
 marvel_flight_delta.c
 marvel_fixed_hero_slot.c
 marvel_hero_energy.c
+marvel_message_boundary.c
 marvel_mission_gate.c
 marvel_mission_catalog_gate.c
 marvel_native_spawn_binding.c
