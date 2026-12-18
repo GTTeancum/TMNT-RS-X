@@ -12,6 +12,7 @@ marvel_hero_energy.c
 marvel_message_boundary.c
 marvel_mission_gate.c
 marvel_mission_catalog_gate.c
+marvel_native_player_active.c
 marvel_native_spawn_binding.c
 marvel_native_spawn_ops.c
 marvel_objective_attack_match.c
