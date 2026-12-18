@@ -41,6 +41,7 @@ marvel_scene_participants.c
 marvel_scene_player_view.c
 marvel_spawn_in_policy.c
 marvel_spawn_owner.c
+marvel_title_grid_phase.c
 marvel_title_participant_publish.c
 marvel_web_arc.c
 marvel_web_entry.c
