@@ -19,3 +19,8 @@ CharacterSelectionContainer ctor fills rows in existing catalog order using size
 Do not replace navigation with that geometry function or use fixed four-direction neighbors. Actual MultiDirectionSelectionMenuControl directional search skips invisible/disabled items, uses MaxMoveDistance and positive dot restrictions (ordinary panel sets .01f; control default .89f), prefers higher dot then nearer squared distance for an equal dot, and falls back through its inverse/wrap selection. No exported static neighbor table can preserve live locked/visible state. Other panel mode uses actual CarouselControl current index and wraps by current catalog count. CharacterManager's separate GetNext/PreviousAvailable checks global participant owned hero slots via GetPlayerIDForCharacter; its observed implementation is not ordinary mode 0 grid navigation. Native frontend availableCharacter currently moves linearly through its native unlock flags. Keep the base front end unchanged and hand exact indices/anchors/real save flags to product navigation only when it has a typed provider.
 
 Still unavailable: exact tie order absent a real post-load catalog capture, product-owned global template loader/materialization, and actual save-aware UI selection on Xbox. This is a separately verified static projection, not a running export or asserted authored roster.
+
+The [unapplied capture insertion](marvel-catalog-capture-insertion.md)
+identifies the first read of the true sorted catalog, before loader-side
+filtering and actor preloading. It requires the same effective retail
+content view and tie behavior; another runtime's sort is not a guarantee.

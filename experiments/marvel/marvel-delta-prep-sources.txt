@@ -11,6 +11,7 @@ marvel_flight_settings_projection.c
 # MarvelAnimationBinding.cs
 # MarvelCombatReactionValue.cs
 # MarvelCharacterSelectionGeometry.cs
+# MarvelCharacterManagerCapture.cs
 # Prep-only first-frame message witness projection:
 # marvel_attack_first_frame_project.h
 # Prep-only optional verifier of the actual emitted ShotProjectile pool:
