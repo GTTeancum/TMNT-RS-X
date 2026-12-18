@@ -42,13 +42,13 @@ umask 077
 work=$(mktemp -d)
 mkdir "$XBE_DIR/marvel"
 python3 recover_combat.py "$MCI_ARCHIVE" > "$work/combat.json"
-python3 pack_encounter_sidecars.py "$MCI_ARCHIVE" "$work/combat.json" "$XBE_DIR/marvel" --walk
+python3 pack_encounter_sidecars.py "$MCI_ARCHIVE" "$work/combat.json" "$XBE_DIR/marvel" --walk --walk-visuals
 python3 recover_stage_backdrop.py "$MCI_ARCHIVE" "$XBE_DIR/marvel/ground.mvg"
 ```
 
-The encounter package builder needs Pillow in addition to the host runner's dependencies. Keep `default.xbe`, the generated sidecars, and any disc image private. The XBE reads its sidecars from `D:\\marvel` in read-only mode, with no writes to the save volume. The required files are `frames.mvf` and `encounter.mvc`; optional `walk.mvw` and `ground.mvg` supply the authored spawn/walk settings and first New York street crop. Without them, the fixture uses a plain floor and starts within strike range.
+The encounter package builder needs Pillow in addition to the host runner's dependencies. Keep `default.xbe`, the generated sidecars, and any disc image private. The XBE reads its sidecars from `D:\\marvel` in read-only mode, with no writes to the save volume. The required files are `frames.mvf` and `encounter.mvc`; optional `walk.mvw` and `ground.mvg` supply the authored spawn/walk settings and first New York street crop. When using `--walk-visuals`, keep the matching private `walk_anim.mva` with the expanded sprite pages. Without them, the fixture uses a plain floor and starts within strike range.
 
-The fixture maps **X** to the first basic attack, **LT release** to the clean hero swap, and left/right stick or D-pad to the optional horizontal walk. It displays idle poses during walking. Walking has no world/body collisions, no vertical movement, and no scrolling camera; the enemy is a fixed target. The XBE links and its private disc has been read back byte-for-byte, but DVD reading, display and controller input have not been boot-tested.
+The fixture maps **X** to the first basic attack, **LT release** to the clean hero swap, and left/right stick or D-pad to the optional horizontal walk. With `--walk-visuals` it shows the recovered walk-start and loop frames, including Captain America’s shield. This fixture does not recreate the short-tap sprint animation guard. Walking has no world/body collisions, no vertical movement, and no scrolling camera; the enemy is a fixed target. The XBE links and its private disc has been read back byte-for-byte, but DVD reading, display and controller input have not been boot-tested.
 
 ## Build and data isolation
 
