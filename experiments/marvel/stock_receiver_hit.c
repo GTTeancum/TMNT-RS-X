@@ -22,6 +22,10 @@ static bool inputs(MarvelStockReceiver *r,uintptr_t cast,uintptr_t result,Marvel
     v->damage_observations.target_is_enemy=r->kind==MARVEL_RECEIVER_BUG;
     return marvel_cooked_damage_numbers(r->rules,*d,r->difficulty,v->damage_observations,num);
 }
+bool marvel_stock_receiver_register_hit(MarvelStockReceiver *r,float effective)
+{
+    return ordinary(r)&&marvel_hurt_register_positive(r->quick,effective);
+}
 bool marvel_stock_receiver_effective(MarvelStockReceiver *r,uintptr_t cast,uintptr_t result,float *out)
 {
     MarvelStockReceiverView v={0};
@@ -51,6 +55,8 @@ static bool garbage_hurt(MarvelStockReceiver *r,const MarvelStockHurtPrepared *p
 static bool target_change(const MarvelStockReceiver *r,unsigned id,uintptr_t result,
                           const MarvelOrdinaryHitResult *hit)
 {
+    if (r->kind==MARVEL_RECEIVER_BUG)
+        return marvel_stock_receiver_fsm_change_incoming(r->reaction_fsm,id,result,hit);
     return r->ops.change_fsm&&r->ops.change_fsm(r->ops.ctx,id,result,hit);
 }
 static bool stagger_if_needed(const MarvelStockReceiver *r,uintptr_t result,MarvelStockReceiverView v,
@@ -148,9 +154,7 @@ static bool publish_result(MarvelStockReceiver *r,uintptr_t result, const Marvel
          * same pending result, and synchronous PreDeath may emit #11 here.
          * Its authored nonlethal reaction path is owned by this same prop
          * FSM receipt, distinct from Enemy challenge/achievement hooks. */
-        if (!r->garbage||!r->garbage_env||
-            !marvel_garbage_local_attack_result(r->garbage,r->garbage_env,(int)hit->kind,r->health->hp<=0))
-            return false;
+        if (!marvel_stock_receiver_fsm_garbage_result(r->reaction_fsm,result,hit)) return false;
     } else {
         if (!o->apply_character_base_result||!o->apply_character_base_result(o->ctx,result)||
             !read(r,result,&v)) return false;
