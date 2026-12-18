@@ -5,6 +5,7 @@
 marvel_attack_compat.c
 marvel_camblock_policy.c
 marvel_camblock_midpoint.c
+marvel_character_grid_nav.c
 marvel_corps_seen.c
 marvel_cosmic_hold_policy.c
 marvel_delta_vault.c

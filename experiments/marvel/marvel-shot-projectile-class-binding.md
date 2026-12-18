@@ -18,3 +18,11 @@ Static only. Owned Game.exe/ParisEngine.dll compared with native TMNT-RS-X main 
 If an actually authored Shot template has MoveType.Normal, fixed direction, no dynamic, random-frame, rotation, bounce attack, speed-Z box override, or custom shadow phase *by verified source fields/actor semantics*, most normal movement and sprite phase scheduling can stay with existing native Base owners. Those are **admission constraints**, not values to write into source or default because a field was unavailable. Direction re-invocation on true deflection/other source paths, preactive marker order, typed ordinals, entire spawn owner differences (zero-vector/GravityFactor/LinkToOwner/MatchOwnerPalette/typed sound), actual wall result and death ordering are independent. That means no current project proof that even such a candidate can be enabled unchanged.
 
 Smallest honest next policy is an opt-in, typed Shot identity and explicit admission under existing Projectile/Artist owners, plus direction/clip selection binding and separate phase-order callouts. Add optional active RNG/frame, scene-specific flips, rotation/box/shadow and bounce only where actual authored class uses them; unsupported classes remain unbound. Shared allocator, Character/pool, Animator, RNG, projectile Tick/clock, physics, audio/FX and renderer stay native. No generic class-table patch, fake placeholder, reintroduced scene work, compile or test here.
+
+The [optional directional selector](marvel_shot_projectile_direction.h)
+reuses the verified live AnimSet and native setter for the proven fixed
+Normal subset. A changed clip is admitted only if actual source and packed
+frame-zero messages are both absent and timing/metadata are verified. A
+native setter's inline frame events are not equivalent to the original
+Shot setter. Reverse, pre-active and dynamic/lifecycle differences remain
+unsupported; no class can be materialized from this source alone.
