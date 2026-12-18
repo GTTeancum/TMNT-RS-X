@@ -62,3 +62,8 @@ provider, selector owner, range/clock scheduler or RNG implementation is
 added; native product remains unavailable. Dynamic virtual filters,
 typed ordering, ring transition and timing must be bound before mounting;
 don't substitute the old fixed Bug fixture. No build/test/export/push.
+
+[Target eligibility](marvel-enemy-attack-target-getters.md) samples actual
+typed row conditions and body facts; it does not acquire slots, choose
+an attack, or write a target. The native clock is not yet proven to
+match the original ground grace interval.
