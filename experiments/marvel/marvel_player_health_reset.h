@@ -2,6 +2,7 @@
 #define MARVEL_PLAYER_HEALTH_RESET_H
 
 #include "marvel_fixed_hero_slot.h"
+#include <stddef.h>
 
 typedef uint64_t MarvelHealthStatIdentity;
 
@@ -21,5 +22,14 @@ typedef struct {
    Does not detach/replace the health-stat owner, write full HP, or continue
    shared reset on a missing/unavailable provider. */
 bool marvel_reset_player_health(const MarvelPlayerHealthResetOps *, MarvelHeroIdentity actor);
+
+/* Only ask the already-validated current StageData owner. Exact authored
+   Name bytes, not room path, fallback name, stage number, or localized text. */
+bool marvel_health_stage_data_is_prologue(const uint8_t *name, size_t length);
+
+/* Only the signed-int ParisMath.Clamp inside PlayerHealthStat.set_HP, after
+   obtaining that same fixed slot's max. The effective floor itself remains
+   the existing marvel_fixed_hero_hp_floor decision. */
+int32_t marvel_health_slot_clamp(int32_t requested, int32_t floor, int32_t max_hp);
 
 #endif

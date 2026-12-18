@@ -32,3 +32,12 @@ Use only after genuine virtual attack animation/flip selection on the
 native owner's stable live animator. The leaf delegates native frame events
 and does not establish managed event-gate or callback parity. No hooks are
 enabled and no compilation or runtime testing was performed.
+
+TMNT's current TANM prep flattens authored custom messages to string events
+and drops their once-only flag. An opt-in [prep projection](marvel_attack_first_frame_project.h)
+retains the authored first-frame CombatReaction Type 1 entries, their
+original ordinals and once-only flags. Only the actual same-pack native row,
+frame and slot-count witness admits projection. Mixed frames remain
+incomplete; opaque message values are not decoded or treated as generic
+string markers, and even complete first-frame coverage does not authorize
+runtime dispatch without the actual owner and message gates.

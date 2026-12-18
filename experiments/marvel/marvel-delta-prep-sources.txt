@@ -9,3 +9,5 @@ marvel_flight_settings_projection.c
 # marvel_web_pull_ext_project.h
 # Managed exporter helper (not a native runtime translation unit):
 # MarvelAnimationBinding.cs
+# Prep-only first-frame message witness projection:
+# marvel_attack_first_frame_project.h
