@@ -19,6 +19,7 @@ marvel_objective_event_adapter.c
 marvel_objective_trigger_adapter.c
 marvel_partner_policy.c
 marvel_result_xp.c
+marvel_scene_participants.c
 marvel_web_arc.c
 marvel_web_entry.c
 marvel_webpull_contact.c

@@ -2,12 +2,7 @@
 #define MARVEL_FLIGHT_DELTA_H
 #include "character.h" /* Existing native body position and displacement. */
 
-typedef struct MarvelFlightSettings {
-    float flight_floor_offset;
-    float fly_drag_accel,fly_drag_decel;
-    float fly_z_accel,fly_z_max;
-    float jump_impulse;
-} MarvelFlightSettings;
+#include "marvel_flight_setting_values.h"
 
 /* Call at the existing owner's source-equivalent flight entry/exit point.
  * Flight capability and IsFlying belong to the real actor. */

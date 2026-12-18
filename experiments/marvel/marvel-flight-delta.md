@@ -37,3 +37,11 @@ gate. Jump returns on toggle; Fall switches the existing FSM to Idle after
 toggle. This must be inserted at the actual already-admitted call sites
 after upstream jump/fall/double-jump/ground checks; it is not a new input
 poll. Per-hero properties and true native buffer clocks are retained.
+
+`marvel_flight_settings_projection.c` is on the content/import side, not
+the runtime actor path. It projects the six actual named GameSettings
+floating-point fields into the narrow native settings record only after
+the existing typed read completes. It neither synthesizes weapon/level
+values nor brings the older Stage01 startup into the runtime dependency
+graph. Players use the authored global flight floor offset; actual Enemy
+per-class override can still supply its source virtual value at the owner.
