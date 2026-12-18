@@ -12,6 +12,7 @@
 #include "combat_overlap.c"
 #include "single_hit.c"
 #include "team_swap.c"
+#include "ground_walk.c"
 
 enum { FIXTURE_MAX_FRAMES = 32, FIXTURE_MAX_HITS = 64 };
 
@@ -37,6 +38,11 @@ typedef struct MarvelFixtureWitness {
     bool attacking, duplicate, swapped;
 } MarvelFixtureWitness;
 
+typedef struct MarvelFixtureWalkConfig {
+    int32_t start_x, start_y, victim_x, victim_y;
+    float speed[2], acceleration[2];
+} MarvelFixtureWalkConfig;
+
 typedef struct MarvelEncounterFixture {
     MarvelFixtureConfig config;
     MarvelFixtureFrame frames[FIXTURE_MAX_FRAMES];
@@ -46,7 +52,9 @@ typedef struct MarvelEncounterFixture {
     uint32_t attack_id, seen[FIXTURE_MAX_HITS];
     MarvelHitVictim victim;
     MarvelTeam team;
-    bool attacking;
+    bool attacking, walk_enabled;
+    float walk_velocity;
+    MarvelFixtureWalkConfig walk;
 } MarvelEncounterFixture;
 
 static bool bounded_geometry(int32_t x, int32_t y, int32_t w, int32_t h)
@@ -96,6 +104,63 @@ void marvel_first_encounter_destroy(MarvelEncounterFixture *f)
     free(f);
 }
 
+/* Optional fixed-camera placement. Screen limits here keep the controlled
+ * fixture in shot; they are not the retail Playfield collision geometry. */
+bool marvel_first_encounter_enable_walk(MarvelEncounterFixture *f,
+                                        MarvelFixtureWalkConfig walk)
+{
+    if (!f || f->attacking || f->attack_id ||
+        walk.start_x < 0 || walk.start_x >= 480 || walk.victim_x < 0 ||
+        walk.victim_x >= 480 || walk.start_y != walk.victim_y ||
+        walk.start_y < 0 || walk.start_y >= 270)
+        return false;
+    for (unsigned i = 0; i < 2; ++i)
+        if (!isfinite(walk.speed[i]) || walk.speed[i] <= 0 || walk.speed[i] > 4096 ||
+            !isfinite(walk.acceleration[i]) || walk.acceleration[i] <= 0 ||
+            walk.acceleration[i] > 32768)
+            return false;
+    f->walk_enabled = true;
+    f->walk = walk;
+    f->walk_velocity = 0.0f;
+    f->team.heroes[f->team.active].x = (float)walk.start_x;
+    f->team.heroes[f->team.active].y = (float)walk.start_y;
+    f->config.victim_x = walk.victim_x;
+    f->config.victim_y = walk.victim_y;
+    return true;
+}
+
+/* Horizontal, unobstructed walk only. The simple fixture suppresses
+ * movement during attacks rather than simulating retail attack physics. */
+bool marvel_first_encounter_walk(MarvelEncounterFixture *f, int direction, float dt)
+{
+    if (!f || !f->walk_enabled)
+        return false;
+    if (f->attacking) {
+        f->walk_velocity = 0.0f;
+        return true;
+    }
+    unsigned hero_index = f->team.active;
+    MarvelHeroSlot *hero = &f->team.heroes[hero_index];
+    MarvelWalk1D sample = {hero->x, f->walk_velocity};
+    if (!marvel_walk_step(&sample, direction, f->walk.speed[hero_index],
+                         f->walk.acceleration[hero_index], dt))
+        return false;
+    if (sample.x < 0.0f || sample.x > 479.0f) {
+        sample.x = sample.x < 0.0f ? 0.0f : 479.0f;
+        sample.velocity = 0.0f;
+    }
+    hero->x = sample.x;
+    f->walk_velocity = sample.velocity;
+    if (direction)
+        hero->facing_left = direction < 0;
+    return true;
+}
+
+float marvel_first_encounter_actor_x(const MarvelEncounterFixture *f)
+{
+    return f ? f->team.heroes[f->team.active].x : NAN;
+}
+
 static MarvelCombatBox at(int32_t actor_x, int32_t actor_y,
         int32_t x, int32_t y, int32_t w, int32_t h, float lo, float hi,
         uint32_t actor)
@@ -122,6 +187,8 @@ bool marvel_first_encounter_tick(MarvelEncounterFixture *f, float dt,
         if (had_buffer && !buffered)
             f->input_buffer = 0.0f;
         w->swapped = result == MARVEL_SWAP_ACCEPTED;
+        if (w->swapped)
+            f->walk_velocity = 0.0f;
         if (!w->swapped && f->team.active == 0 && attack_edge) {
             if (f->attack_id == UINT32_MAX)
                 return false;
@@ -141,8 +208,9 @@ bool marvel_first_encounter_tick(MarvelEncounterFixture *f, float dt,
         MarvelFixtureFrame a = f->frames[f->frame];
         if (a.has_attack) {
             MarvelFixtureConfig c = f->config;
+            int32_t box_x = hero->facing_left ? -a.width-a.x : a.x;
             MarvelCombatBox attack = at((int32_t)hero->x, (int32_t)hero->y,
-                a.x, a.y, a.width, a.height, c.attacker_depth_min, c.attacker_depth_max, 1);
+                box_x, a.y, a.width, a.height, c.attacker_depth_min, c.attacker_depth_max, 1);
             MarvelCombatBox target = at(c.victim_x, c.victim_y,
                 c.hurt_x, c.hurt_y, c.hurt_w, c.hurt_h, c.victim_depth_min, c.victim_depth_max, 2);
             if (marvel_combat_overlap(attack, target, true)) {
