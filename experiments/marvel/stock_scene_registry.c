@@ -71,6 +71,16 @@ bool marvel_stock_scene_unregister(MarvelStockSceneRegistry *s,MarvelCookedGuid 
     --s->count;
     return true;
 }
+bool marvel_stock_scene_unregister_key(MarvelStockSceneRegistry *s,MarvelCookedGuid id)
+{
+    if (!usable(s)||!has_value(id)) return false;
+    size_t place;
+    const size_t p=find(s,id,&place);
+    if (p==s->capacity) return true;
+    s->slots[p]=(MarvelStockRegistrySlot){.state=REG_REMOVED};
+    --s->count;
+    return true;
+}
 bool marvel_stock_scene_lookup(const MarvelStockSceneRegistry *s,MarvelCookedGuid id,MarvelStage01Id *out)
 {
     if (!usable(s)||!out) return false;

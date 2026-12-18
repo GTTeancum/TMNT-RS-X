@@ -8,10 +8,11 @@
 typedef struct MarvelStockActorBase {
     const MarvelStage01TypedActor *authored;
     MarvelStage01Id id;
+    MarvelCookedGuid live_guid;
     MarvelStockSceneRegistry *scene_registry;
     MarvelRingPoint initial_position,position,animation_offset;
     float animator_position_x,animator_position_y;
-    bool dirty;
+    bool dirty,is_base_scene_object;
     bool start_active,active,activate_by_screen,flip,disposed,initialized;
     bool has_body,has_actor_seed,face_right_on_start;
     bool animation_on_start,reenable_messages_on_play,animation_enabled;
@@ -34,6 +35,17 @@ typedef bool (*MarvelStockActorBaseEffect)(void *,MarvelStockActorBase *,MarvelS
 
 bool marvel_stock_actor_seed(MarvelStockActorBase *,const MarvelStage01TypedCatalog *,
                              const MarvelStage01TypedActor *,MarvelStage01Id);
+typedef struct MarvelStockIdentityOps {
+    void *ctx;
+    bool (*new_guid)(void *,MarvelCookedGuid *);
+    bool (*get_actor)(void *,MarvelStage01Id,MarvelStockActorBase **);
+    void (*live_collision)(void *,const MarvelStockActorBase *,MarvelCookedGuid);
+} MarvelStockIdentityOps;
+
+bool marvel_stock_actor_get_id(MarvelStockActorBase *,const MarvelStockIdentityOps *,MarvelCookedGuid *);
+bool marvel_stock_actor_set_id(MarvelStockActorBase *,const MarvelStockIdentityOps *,MarvelCookedGuid);
+bool marvel_stock_actor_scene_set_live(MarvelStockActorBase *,MarvelStockSceneRegistry *,
+                                      const MarvelStockIdentityOps *);
 bool marvel_stock_actor_scene_set(MarvelStockActorBase *,MarvelStockSceneRegistry *);
 /* The ordinary base virtual chain, using the actual current AnimationOffset
  * and shared rigid position setter. Source-only; special derived setters

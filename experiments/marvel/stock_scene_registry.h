@@ -20,5 +20,8 @@ typedef struct MarvelStockSceneRegistry {
 bool marvel_stock_scene_registry_reset(MarvelStockSceneRegistry *,MarvelStockRegistrySlot *,size_t);
 bool marvel_stock_scene_register(MarvelStockSceneRegistry *,MarvelCookedGuid,MarvelStage01Id);
 bool marvel_stock_scene_unregister(MarvelStockSceneRegistry *,MarvelCookedGuid,MarvelStage01Id);
+/* GameObjectRegistry.Unregister removes by current GUID only; distinct
+ * from the checked external/native bookkeeping helper above. */
+bool marvel_stock_scene_unregister_key(MarvelStockSceneRegistry *,MarvelCookedGuid);
 bool marvel_stock_scene_lookup(const MarvelStockSceneRegistry *,MarvelCookedGuid,MarvelStage01Id *);
 #endif

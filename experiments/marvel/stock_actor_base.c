@@ -13,7 +13,7 @@ bool marvel_stock_actor_seed(MarvelStockActorBase *s,const MarvelStage01TypedCat
 {
     if (!s||!c||!a||!handle||!isfinite(a->common.x)||!isfinite(a->common.y)||!isfinite(a->common.z))
         return false;
-    MarvelStockActorBase t={.authored=a,.id=handle,.start_active=a->common.starts_active,
+    MarvelStockActorBase t={.authored=a,.id=handle,.live_guid=a->common.id,.start_active=a->common.starts_active,
         .active=true,.disposed=true,.face_right_on_start=true};
     t.initial_position=t.position=(MarvelRingPoint){a->common.x,a->common.y,a->common.z};
     const MarvelCookedRoleField *box=read_field(c,a,"Actor2d","CollisionBox",MARVEL_ROLE_I32,4);
@@ -37,14 +37,88 @@ bool marvel_stock_actor_seed(MarvelStockActorBase *s,const MarvelStage01TypedCat
     return true;
 }
 
+static bool guid_set(MarvelCookedGuid id)
+{
+    for(size_t n=0;n<sizeof id.identity;++n) if(id.identity[n]) return true;
+    return false;
+}
+
+static bool new_guid(const MarvelStockIdentityOps *o,MarvelCookedGuid *id)
+{
+    return o&&o->new_guid&&o->new_guid(o->ctx,id)&&guid_set(*id);
+}
+
+bool marvel_stock_actor_get_id(MarvelStockActorBase *a,const MarvelStockIdentityOps *o,
+                               MarvelCookedGuid *out)
+{
+    if(!a||!out) return false;
+    if(!guid_set(a->live_guid)&&!new_guid(o,&a->live_guid)) return false;
+    *out=a->live_guid;
+    return true;
+}
+
+static bool unregister_live(MarvelStockActorBase *a,const MarvelStockIdentityOps *o,bool clear)
+{
+    if(a->scene_registry){
+        MarvelCookedGuid old;
+        if(!marvel_stock_actor_get_id(a,o,&old)||
+           !marvel_stock_scene_unregister_key(a->scene_registry,old)) return false;
+    }
+    if(clear) a->live_guid=(MarvelCookedGuid){0};
+    return true;
+}
+
+static bool register_live(MarvelStockActorBase *a,const MarvelStockIdentityOps *o,
+                          MarvelCookedGuid requested,unsigned depth)
+{
+    if(depth==64) return false; /* unsupported runaway displacement chain */
+    a->live_guid=requested;
+    if(!a->scene_registry) return true;
+    MarvelCookedGuid key;
+    MarvelStage01Id found;
+    if(!marvel_stock_actor_get_id(a,o,&key)||
+       !marvel_stock_scene_lookup(a->scene_registry,key,&found)) return false;
+    if(!found) return marvel_stock_scene_register(a->scene_registry,key,a->id);
+    if(found==a->id) return true;
+    MarvelStockActorBase *other=NULL;
+    if(!o||!o->get_actor||!o->get_actor(o->ctx,found,&other)||!other||other==a||other->id!=found)
+        return false;
+    if(!other->disposed){
+        /* Stock assigns a fresh GUID to the incoming actor and returns;
+         * it does not insert the new GUID on this path. */
+        if(o->live_collision) o->live_collision(o->ctx,a,key);
+        return new_guid(o,&a->live_guid);
+    }
+    MarvelCookedGuid old;
+    if(!marvel_stock_actor_get_id(other,o,&old)||
+       !marvel_stock_scene_unregister_key(a->scene_registry,old)||
+       !register_live(other,o,(MarvelCookedGuid){0},depth+1)) return false;
+    /* Source uses unchecked TryAdd. A reentrant registration occupying
+     * the key keeps its entry; otherwise retain the original requested key. */
+    if(!marvel_stock_scene_lookup(a->scene_registry,key,&found)) return false;
+    return found||marvel_stock_scene_register(a->scene_registry,key,a->id);
+}
+
+bool marvel_stock_actor_set_id(MarvelStockActorBase *a,const MarvelStockIdentityOps *o,
+                               MarvelCookedGuid requested)
+{
+    return a&&a->id&&unregister_live(a,o,true)&&register_live(a,o,requested,0);
+}
+
+bool marvel_stock_actor_scene_set_live(MarvelStockActorBase *a,MarvelStockSceneRegistry *next,
+                                       const MarvelStockIdentityOps *o)
+{
+    if(!a||!a->id||!unregister_live(a,o,false)) return false;
+    a->scene_registry=next;
+    if(a->has_body) a->body.has_scene=next!=NULL;
+    if(!next) return true;
+    MarvelCookedGuid id;
+    return marvel_stock_actor_get_id(a,o,&id)&&register_live(a,o,id,0);
+}
+
 bool marvel_stock_actor_scene_set(MarvelStockActorBase *a,MarvelStockSceneRegistry *next)
 {
-    if (!a||!a->authored) return false;
-    if (a->scene_registry&&!marvel_stock_scene_unregister(a->scene_registry,a->authored->common.id,a->id))
-        return false;
-    a->scene_registry=next;
-    if (a->has_body) a->body.has_scene=next!=NULL;
-    return !next||marvel_stock_scene_register(next,a->authored->common.id,a->id);
+    return marvel_stock_actor_scene_set_live(a,next,NULL);
 }
 
 static void sync_animation_coordinates(MarvelStockActorBase *a,MarvelRingPoint position)
