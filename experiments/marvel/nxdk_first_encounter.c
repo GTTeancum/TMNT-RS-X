@@ -73,6 +73,46 @@ done:
     return fixture;
 }
 
+enum { GROUND_W = 480, GROUND_H = 270 };
+#define GROUND_FILE "D:\\marvel\\ground.mvg"
+
+/* An absent background selects the plain test floor. A malformed optional
+ * file is an input error, not a silent substitute for valid art. */
+static int open_ground(uint32_t **ground)
+{
+    FILE *fp = fopen(GROUND_FILE, "rb");
+    if (!fp)
+        return 0;
+    uint8_t h[8], row[GROUND_W * 4];
+    uint32_t *colors = NULL;
+    if (fread(h, 1, sizeof h, fp) != sizeof h || memcmp(h, "MVG1", 4) ||
+        u16le(h+4) != GROUND_W || u16le(h+6) != GROUND_H)
+        goto invalid;
+    colors = malloc((size_t)GROUND_W * GROUND_H * sizeof *colors);
+    if (!colors)
+        goto invalid;
+    for (unsigned y = 0; y < GROUND_H; ++y) {
+        if (fread(row, 1, sizeof row, fp) != sizeof row)
+            goto invalid;
+        for (unsigned x = 0; x < GROUND_W; ++x) {
+            const uint8_t *p = row + 4*x;
+            if (p[3] != 255)
+                goto invalid;
+            colors[y*GROUND_W+x] = 0xff000000u | (uint32_t)p[0]<<16 |
+                                   (uint32_t)p[1]<<8 | p[2];
+        }
+    }
+    if (fgetc(fp) != EOF || ferror(fp))
+        goto invalid;
+    fclose(fp);
+    *ground = colors;
+    return 1;
+invalid:
+    free(colors);
+    fclose(fp);
+    return -1;
+}
+
 static void meter(uint32_t *fb, int x, int y, int hp, uint32_t c)
 {
     int filled = hp < 0 ? 0 : hp > 100 ? 100 : hp;
@@ -82,7 +122,7 @@ static void meter(uint32_t *fb, int x, int y, int hp, uint32_t c)
 }
 
 static void draw_encounter(uint32_t *fb, const Frame *frames, size_t attacks,
-        const MarvelEncounterFixture *f, MarvelFixtureWitness w)
+        const MarvelEncounterFixture *f, MarvelFixtureWitness w, const uint32_t *ground)
 {
     for (int y = 0; y < SCREEN_H; ++y)
         for (int x = 0; x < SCREEN_W; ++x)
@@ -91,8 +131,18 @@ static void draw_encounter(uint32_t *fb, const Frame *frames, size_t attacks,
     const MarvelHeroSlot *hero = &f->team.heroes[w.active_hero];
     size_t bug = attacks + (w.victim_hp < 100 ? 2 : 1);
     size_t player = w.active_hero ? attacks+3 : (w.attacking ? w.attack_frame+1 : 0);
-    blit(fb, &frames[bug], 120+f->config.victim_x, 177+f->config.victim_y);
-    blit(fb, &frames[player], 120+(int)hero->x, 177+(int)hero->y);
+    int base_x = 120, base_y = 177;
+    if (ground) {
+        const int left = (SCREEN_W - GROUND_W) / 2;
+        const int top = (SCREEN_H - GROUND_H) / 2;
+        for (size_t y = 0; y < GROUND_H; ++y)
+            memcpy(fb+(top+y)*SCREEN_W+left, ground+y*GROUND_W, GROUND_W*sizeof *fb);
+        base_x = left;
+        /* Place controlled fixture feet on the authored Y=209 street line. */
+        base_y = top + (209 - 123);
+    }
+    blit(fb, &frames[bug], base_x+f->config.victim_x, base_y+f->config.victim_y);
+    blit(fb, &frames[player], base_x+(int)hero->x, base_y+(int)hero->y);
     meter(fb, 180, 70, w.hero_hp, w.active_hero ? 0xff59aff0u : 0xffe75462u);
     meter(fb, 365, 70, w.victim_hp, 0xffdfa141u);
     XVideoFlushFB();
@@ -112,6 +162,11 @@ int main(void)
     MarvelEncounterFixture *f = error ? NULL : open_encounter(pages, &attacks);
     if (!f) {
         debugPrint("Marvel fixture: %s\n", error ? error : "invalid private encounter sidecar");
+        for (;;) Sleep(100);
+    }
+    uint32_t *ground = NULL;
+    if (open_ground(&ground) < 0) {
+        debugPrint("Marvel fixture: invalid optional ground sidecar\n");
         for (;;) Sleep(100);
     }
     SDL_SetMainReady();
@@ -171,7 +226,7 @@ int main(void)
             if (!drawn || old.active_hero != w.active_hero ||
                     old.attacking != w.attacking || old.attack_frame != w.attack_frame ||
                     old.victim_hp != w.victim_hp || old.hero_hp != w.hero_hp) {
-                draw_encounter(fb, frames, attacks, f, w);
+                draw_encounter(fb, frames, attacks, f, w, ground);
                 drawn = true;
             }
             old = w;
