@@ -15,6 +15,7 @@ typedef struct OpeningTape {
     OpeningTapeFrame frame[OPENING_TAPE_LIMIT];
 } OpeningTape;
 
+#ifndef OPENING_TAPE_READ_ONLY
 static bool opening_tape_bits(OpeningInput i,uint8_t *out)
 {
     if(!out||i.horizontal<-1||i.horizontal>1||i.vertical<-1||i.vertical>1||
@@ -22,6 +23,8 @@ static bool opening_tape_bits(OpeningInput i,uint8_t *out)
     *out=(uint8_t)((i.horizontal+1)|((i.vertical+1)<<2)|(i.attack_pressed?16:0));
     return true;
 }
+
+#endif
 
 static bool opening_tape_input(uint8_t bits,OpeningInput *out)
 {
@@ -31,10 +34,13 @@ static bool opening_tape_input(uint8_t bits,OpeningInput *out)
     return true;
 }
 
+#ifndef OPENING_TAPE_READ_ONLY
 static void opening_le_put(uint8_t *b,uint64_t v,unsigned n)
 {
     for(unsigned i=0;i<n;++i) b[i]=(uint8_t)(v>>(8*i));
 }
+#endif
+
 static uint64_t opening_le_get(const uint8_t *b,unsigned n)
 {
     uint64_t v=0;
@@ -65,6 +71,7 @@ static bool opening_tape_read(FILE *f,OpeningTape *t)
     return true;
 }
 
+#ifndef OPENING_TAPE_READ_ONLY
 static bool opening_tape_write(FILE *f,const OpeningTape *t)
 {
     uint8_t h[16]={'M','O','T','1',1,0,OPENING_TAPE_WIDTH,0};
@@ -83,6 +90,8 @@ static bool opening_tape_write(FILE *f,const OpeningTape *t)
     }
     return fflush(f)==0 && !ferror(f);
 }
+
+#endif
 
 static void opening_hash_uint(uint64_t *h,uint32_t x)
 {

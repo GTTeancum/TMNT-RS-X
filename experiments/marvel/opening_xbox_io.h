@@ -4,6 +4,7 @@
 #include "opening_scene.h"
 #include <string.h>
 enum { OPENING_XBOX_W=640, OPENING_XBOX_H=480, OPENING_XBOX_NEUTRAL_TICKS=12 };
+#ifndef OPENING_XBOX_NO_PAD
 typedef struct OpeningXboxPad {
     unsigned neutral;
     bool armed, was_x;
@@ -32,6 +33,8 @@ static OpeningInput opening_xbox_input(OpeningXboxPad *pad,bool attached,bool x,
     pad->was_x=x;
     return (OpeningInput){(int8_t)opening_sign(dx),(int8_t)opening_sign(dy),edge,edge};
 }
+
+#endif
 
 /* Called once before game loop; the picture never touches the black border. */
 static void opening_xbox_clear(uint32_t *fb)
