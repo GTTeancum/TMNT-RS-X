@@ -17,3 +17,5 @@ marvel_flight_settings_projection.c
 # marvel_attack_first_frame_project.h
 # Prep-only optional verifier of the actual emitted ShotProjectile pool:
 # marvel_shot_projectile_pool_prep_join.h
+# Prep-only projection of exact typed stock menu-action definitions:
+# marvel_menu_move_prep.py

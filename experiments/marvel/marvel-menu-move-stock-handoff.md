@@ -12,3 +12,9 @@ The [unapplied Xbox raw input witness](marvel-xbox-raw-pad-tap.md) observes
 the existing local-co-op SDL scan before quantization without a second poll.
 Its scan epoch is not a fixed simulation-step token; actual input owner
 must supply the prior/current fixed-step state in the original order.
+
+[Stock input settings projection](marvel-menu-move-prep.md) checks the real
+typed action set and its complete EOF before returning the authored scalars.
+It does not verify effective user remaps. The [fixed-step binding audit](marvel-native-menu-fixed-snapshot-binding.md)
+separates the original controller phase from native context admission: a
+context early-out does not itself stop the real original input/scheduler.
