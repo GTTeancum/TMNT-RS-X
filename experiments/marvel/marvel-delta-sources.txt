@@ -6,7 +6,6 @@ marvel_attack_compat.c
 marvel_camblock_policy.c
 marvel_camblock_midpoint.c
 marvel_delta_vault.c
-marvel_delta_vault_catalog.c
 marvel_flight_delta.c
 marvel_fixed_hero_slot.c
 marvel_hero_energy.c
@@ -18,6 +17,7 @@ marvel_native_spawn_ops.c
 marvel_objective_attack_match.c
 marvel_objective_event_adapter.c
 marvel_objective_stage_bind.c
+marvel_objective_stage_restore.c
 marvel_objective_trigger_adapter.c
 marvel_partner_policy.c
 marvel_player_teardown.c

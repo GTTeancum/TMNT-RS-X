@@ -53,3 +53,10 @@ Use one product selection boundary for the narrow hooks, not a branch per
 encounter. A missing body/actor/data provider remains unsupported. Where
 native TMNT still owns mechanics, the Marvel source carries the differing
 decision or typed adapter, not the foreign implementation.
+
+The candidate runtime units now reference only neutral Marvel records and
+existing native TMNT headers, not the original Stage01 or managed cooked
+readers. [Prep-only sources](marvel-delta-prep-sources.txt) project owned
+data to the neutral records and retain atlas/animation provenance; they
+are not part of the native runtime allowlist. The optional Scene
+admission and DataSet identity patches remain unapplied under this folder.
