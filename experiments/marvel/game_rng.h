@@ -14,6 +14,12 @@ typedef struct MarvelGameRng {
 
 void marvel_game_rng_seed(MarvelGameRng *r,uint32_t seed);
 double marvel_game_rng_sample(MarvelGameRng *r);
+/* Exposes the original stream word for effects which consume a mixture of
+ * NextDouble and bounded Next. This advances the SAME state as sample. */
+bool marvel_game_rng_word(MarvelGameRng *r,uint32_t *word);
+/* ParisMath.GetRandom(int,int): ascending, inclusive, including equal
+ * endpoints. This is the ordinary non-overflow RandomSource.Next route. */
+bool marvel_game_rng_range_i32(MarvelGameRng *r,int32_t first,int32_t last,int32_t *value);
 /* Range.GetRandomFloat: orders endpoints and consumes exactly one sample,
  * even for an equal-endpoint range. Caller limits this to finite inputs. */
 float marvel_game_rng_range_f32(MarvelGameRng *r,float lower,float upper);

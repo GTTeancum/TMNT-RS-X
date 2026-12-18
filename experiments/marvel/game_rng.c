@@ -35,6 +35,26 @@ double marvel_game_rng_sample(MarvelGameRng *r)
     return (double)next_word(r)*0x1p-32;
 }
 
+bool marvel_game_rng_word(MarvelGameRng *r,uint32_t *word)
+{
+    if (!r||!word||r->next>624) return false;
+    *word=next_word(r);
+    return true;
+}
+
+bool marvel_game_rng_range_i32(MarvelGameRng *r,int32_t lo,int32_t hi,int32_t *value)
+{
+    if (!value) return false;
+    if (lo>hi) { const int32_t tmp=lo;lo=hi;hi=tmp; }
+    const int64_t width=(int64_t)hi+1-(int64_t)lo;
+    if (hi==INT32_MAX||width>INT32_MAX) return false; /* separate overflow route not recovered */
+    uint32_t word;
+    if (!marvel_game_rng_word(r,&word)) return false;
+    const double unit=(double)word*0x1p-32;
+    *value=lo+(int32_t)(unit*(double)width);
+    return true;
+}
+
 float marvel_game_rng_range_f32(MarvelGameRng *r,float lower,float upper)
 {
     if (lower>upper) {

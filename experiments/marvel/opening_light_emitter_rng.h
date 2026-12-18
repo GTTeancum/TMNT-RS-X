@@ -57,7 +57,7 @@ static inline bool mlf_float_range(MlfSharedRaw raw,void *ctx,unsigned i,
 {
     double u;
     if (!mlf_raw_unit(raw,ctx,i,site,0,&u)) return false;
-    float slope=(float)u*(hi-lo);
+    const volatile float slope=(float)u*(hi-lo);
     *value=slope+lo;
     return true;
 }
