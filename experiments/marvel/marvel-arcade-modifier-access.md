@@ -13,3 +13,7 @@ marvel_arcade_modifiers.[ch] is original source over the real typed Vault catalo
 The runtime interface takes only a neutral exact-length Vault name and
 GUID from the same catalog row. Prep supplies that ordered projection;
 the runtime does not import or embed the managed settings reader.
+
+The [local handoff](marvel-arcade-launch-local.md) consumes the separately
+resolved typed stage, real ActiveProfile and registered players. It is
+not a fallback start-stage entry or network path.
