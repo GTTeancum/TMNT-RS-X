@@ -37,3 +37,21 @@ python3 -B pack_opening_terrain.py OWNED.7z /tmp/new-private.mvq --next-route
 Keep all owner-derived outputs out of Git. A solo run-in, its authored
 spawn attack, the prop/blocking dialogue behavior and the full second clear
 are not yet implemented and tested end to end.
+
+## Recovered source awaiting integration
+
+`camera_follow` captures the separate waypoint-ratio and physical
+camera movement paths for the authored horizontal route: acceleration,
+owner range, reversal speed, and viewport from measured physical position.
+It rejects unsupported network/multiple-target/custom control paths.
+Stock RunIn uses the full viewport, not the trimmed actor collision area.
+
+`next_camera_wave` implements the bounded six-row solo sequencer with
+ordered activation, deferred post-reset and spawn messages, independent
+garbage trigger routing, and no inference of blocker state from HP.
+The force-delay latch is sampled from the new group after synchronous
+dispatch. Retained blockers still count. The final eligible row forces
+a zero-blocker threshold. The camera separately owns release.
+
+These source modules are not wired into a playable route. Current
+versions were not compiled or executed during the testing pause.
