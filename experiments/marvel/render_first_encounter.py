@@ -56,8 +56,11 @@ def render(args):
         draw_actor(panel, "bug", row["bug_clip"], 0, row["bug_x"], row["bug_y"])
         draw_actor(panel, row["hero"], row["hero_clip"], row["hero_frame"],
                    row["hero_x"], row["hero_y"])
-        # Cap's shield overlay is deliberately omitted until ordering is
-        # confirmed for the live scene; this sheet marks the base layer.
+        # The ordinary equal-depth draw submits the synchronized shield
+        # after Cap's body. Both crops use their own authored offsets.
+        if row["hero"] == "cap" and row["hero_clip"] == "Idle":
+            draw_actor(panel, "cap", "IdleShield", row["hero_frame"],
+                       row["hero_x"], row["hero_y"])
         draw.text((10, 7), f"Host recovery fixture | tick {row['tick']}", fill=(210, 220, 240))
         draw.text((10, 142), row["event"], fill=(255, 235, 144))
         draw.text((10, 171), f"{row['hero']} HP {row['hero_hp']} | Bug HP {row['bug_hp']}",
