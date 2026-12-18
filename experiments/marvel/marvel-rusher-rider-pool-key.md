@@ -57,3 +57,9 @@ Rusher, configured pool, retained cursor, requested-GUID-aware
 materialization, and successful wave/subtype bindings remain unmounted.
 No generic allocator, collision or RNG change, builds, tests, asset
 exports, or push.
+
+The [actual rider caller and pool rules](marvel-rusher-rider-pool-anchor.md)
+show that the requested GUID is a preference on existing path members,
+not a reservation. Missing-path creation deliberately recurses without
+the preferred ID. Use the actual returned child identity, not the key
+this helper produced, for subsequent notifications.

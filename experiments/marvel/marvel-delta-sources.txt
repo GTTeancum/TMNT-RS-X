@@ -50,6 +50,7 @@ marvel_profile_v7_story_tail.c
 marvel_result_hero_unlock.c
 marvel_result_xp.c
 marvel_rusher_rider_key.c
+marvel_rusher_rider_spawn.c
 marvel_scene_identity.c
 marvel_scene_participants.c
 marvel_scene_player_view.c
