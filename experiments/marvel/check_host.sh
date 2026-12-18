@@ -19,12 +19,12 @@ trap 'exit 1' HUP INT TERM
 cd "$src"
 
 build_test() {
-    "${CC:-cc}" -std=c99 -Wall -Wextra -Werror -pedantic "-D$2" "$1.c" -o "$work/$1"
+    "${CC:-cc}" -std=c99 -Wall -Wextra -Werror -pedantic "-D$2" "$1.c" -lm -o "$work/$1"
     "$work/$1"
 }
 
 build_shared() {
-    "${CC:-cc}" -std=c99 -Wall -Wextra -Werror -pedantic -shared -fPIC "$1.c" -o "$work/lib$1.so"
+    "${CC:-cc}" -std=c99 -Wall -Wextra -Werror -pedantic -shared -fPIC "$1.c" -lm -o "$work/lib$1.so"
 }
 
 expect_failure() {
@@ -47,6 +47,8 @@ build_test single_hit MARVEL_SINGLE_HIT_TEST
 build_test team_swap MARVEL_TEAM_SWAP_TEST
 build_test ground_walk MARVEL_GROUND_WALK_TEST
 build_test enemy_combat_gate MARVEL_ENEMY_COMBAT_GATE_TEST
+build_test enemy_range MARVEL_ENEMY_RANGE_TEST
+build_test enemy_seek MARVEL_ENEMY_SEEK_TEST
 
 if [ -z "$archive" ]; then
     printf '%s\n' 'Synthetic checks passed. Owned-data checks not requested.'
@@ -62,6 +64,7 @@ build_shared ground_walk
 build_shared first_encounter_core
 build_shared controlled_enemy_attack
 build_shared enemy_combat_gate
+build_shared enemy_seek
 python3 replay_new_york.py "$archive" "$work/libwave_rules.so"
 expect_failure 'FAIL:' python3 replay_new_york.py "$work/missing.7z" "$work/libwave_rules.so"
 expect_failure 'C returned' python3 replay_new_york.py "$archive" "$work/libwave_rules.so" --inject-mismatch
@@ -99,6 +102,14 @@ expect_failure 'expected one neutral hit' python3 replay_native_encounter.py "$a
 python3 replay_enemy_attack.py "$work/combat.json" "$work/libanimation_step.so" "$work/libcombat_overlap.so"
 python3 replay_controlled_enemy.py "$work/combat.json" "$work/libcontrolled_enemy_attack.so"
 expect_failure 'expected one 10-damage' python3 replay_controlled_enemy.py "$work/combat.json" "$work/libcontrolled_enemy_attack.so" --inject-mismatch
+run_enemy_approach() {
+    a=$1; shift
+    python3 replay_controlled_enemy.py "$work/combat.json" "$work/libcontrolled_enemy_attack.so" \
+        --archive "$a" --seek-library "$work/libenemy_seek.so" "$@"
+}
+run_enemy_approach "$archive"
+expect_failure 'FAIL:' run_enemy_approach "$work/missing.7z"
+expect_failure 'expected one 10-damage' run_enemy_approach "$archive" --inject-mismatch
 python3 replay_hurt_clock.py "$archive" "$work/libenemy_combat_gate.so"
 expect_failure 'authored reference' python3 replay_hurt_clock.py "$archive" "$work/libenemy_combat_gate.so" --inject-mismatch
 printf '%s\n' 'Owned-data checks and negative controls passed.'
