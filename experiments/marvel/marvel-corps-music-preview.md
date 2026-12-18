@@ -9,3 +9,8 @@ Vault spend does not have an additional write to implement. SaveGame.GetCubesSpe
 - Cooked GameSettings exact typed visitor provides MusicCorpsFileInfo.MusicID as the nested MusicIDReadWriter field, not a displayed music title. A live typed row must retain stable object identity independently of the decoded track key, as menu context _currentMusic requires. The existing seen-state ledger and actual Save don't gain any current-song or playback flags. No asset preload, actual per-page controller/source registration, or unsupported binding is enabled by this source.
 
 marvel_corps_music_preview is the narrow shared-audio application leaf. On known accepted edge it applies exact read-state sequence, otherwise nothing changes except the existing background correction; ClearInfo stop leaf is separate. A failed provider call is not perceived playback; partial updates cannot be treated as retriable no-op. No builds, playback, tests, export or push.
+
+[Corps row activation and arrow ownership](marvel-corps-live-selection-ownership.md)
+are separate from the audio application. The original seen-state hook
+belongs to the existing row render activation edge, not selection movement
+or the preview input action.

@@ -10,6 +10,7 @@ marvel_camblock_midpoint.c
 marvel_character_grid_nav.c
 marvel_corps_seen.c
 marvel_corps_music_preview.c
+marvel_corps_selection_owner.c
 marvel_cosmic_hold_policy.c
 marvel_delta_vault.c
 marvel_direct_shield_policy.c
