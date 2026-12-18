@@ -22,3 +22,13 @@ and differs in when it publishes drag state. Do not patch it globally.
 The exact source path segment, position, roster point and update/reset
 owners remain required; this leaf validates neither arbitrary waypoint
 paths nor native drag sequencing. No runtime enablement, build or test.
+
+The source camera loads the first actual typed WaypointContainer from
+its effective scene cache during Init and Reset. Order includes real
+assignable rows regardless of activity or usable point count. Distinguish
+no container, first container with zero/one point (present with no
+segment), unknown binding, and a verified nondegenerate ordered path.
+Do not replace the first with a later usable container. Existing XY
+packing can carry a proven matching 2–32-point path; the current
+synthetic exporter does not establish the original live selection, and
+the native cap must not silently truncate a qualifying path.

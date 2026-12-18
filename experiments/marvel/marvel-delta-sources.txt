@@ -35,6 +35,7 @@ marvel_enemy_should_fly.c
 marvel_flight_delta.c
 marvel_fixed_hero_slot.c
 marvel_health_attachment.c
+marvel_health_pickup.c
 marvel_hero_energy.c
 marvel_hero_unlock_notice.c
 marvel_hero_roster_lookup.c
