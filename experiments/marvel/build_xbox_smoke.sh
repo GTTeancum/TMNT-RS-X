@@ -27,6 +27,8 @@ combat_overlap MARVEL_COMBAT_OVERLAP_TEST
 animation_step MARVEL_ANIMATION_STEP_TEST
 single_hit MARVEL_SINGLE_HIT_TEST
 team_swap MARVEL_TEAM_SWAP_TEST
+ground_walk MARVEL_GROUND_WALK_TEST
+enemy_combat_gate MARVEL_ENEMY_COMBAT_GATE_TEST
 SPECS
 nxdk-cc "${flags[@]}" -c "$src/smoke_main.c" -o "$work/smoke_main.obj"
 lib="$NXDK_DIR/lib"
