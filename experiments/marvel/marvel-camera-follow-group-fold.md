@@ -32,3 +32,5 @@ actual body center and permitted pit-ignoring floor projection, real camera
 phase and force/reset sources. The result is the group target, not the
 physical camera position or path progress. The native path, render,
 zoom and stage defaults remain unchanged. No builds or tests.
+
+For the stock route, see the [LineDrag sign audit](marvel-retail-line-drag-sign.md).
