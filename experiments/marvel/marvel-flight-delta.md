@@ -45,3 +45,9 @@ the existing typed read completes. It neither synthesizes weapon/level
 values nor brings the older Stage01 startup into the runtime dependency
 graph. Players use the authored global flight floor offset; actual Enemy
 per-class override can still supply its source virtual value at the owner.
+
+The [Player virtual query audit](marvel-flight-owner-edges.md) separates
+logical ground and gravity-modifier admission from physical landing. It
+also identifies the existing Jump buffer, read at the original pre-refresh
+phase for flight exit; there is no new input or demonstrated double-tap
+condition. These queries are not mounted on native Player.
