@@ -121,6 +121,53 @@ bool marvel_stock_actor_scene_set(MarvelStockActorBase *a,MarvelStockSceneRegist
     return marvel_stock_actor_scene_set_live(a,next,NULL);
 }
 
+bool marvel_stock_actor_layer_state(const MarvelStockActorBase *a,MarvelStockLayerGateClass c,
+                                    MarvelStockLayerActorState *out)
+{
+    if(!a||!out) return false;
+    bool visibility=false,tick_when_not_ready=false;
+    switch(c){
+    case MARVEL_LAYER_GATES_GAME_OBJECT: visibility=a->active; break;
+    case MARVEL_LAYER_GATES_CAMERA: tick_when_not_ready=true; break;
+    case MARVEL_LAYER_GATES_CAMERA_BLOCK:
+    case MARVEL_LAYER_GATES_CUTSCENE_NODE:
+    case MARVEL_LAYER_GATES_CUTSCENE_PLAYER:
+    case MARVEL_LAYER_GATES_AUTO_SCROLL_ARRANGEMENT:
+    case MARVEL_LAYER_GATES_AUTO_SCROLL_CONTROLLER: break;
+    default: return false;
+    }
+    *out=(MarvelStockLayerActorState){.active=a->active,.initialized=a->initialized,
+        .should_tick=true,.tick_when_not_ready=tick_when_not_ready,.scene_admits=true,
+        .has_body=a->has_body,.needs_visibility_check=visibility};
+    return true;
+}
+
+static float sector_round_even(float x)
+{
+    const double v=(double)x;
+    const double lo=floor(v),part=v-lo;
+    const double rounded=(part>.5||(part==.5&&fmod(lo,2.)!=0.))?lo+1.:lo;
+    return rounded==0.?copysignf(0.f,x):(float)rounded;
+}
+
+bool marvel_stock_game_object_base_post(MarvelStockActorBase *a,void *ctx,MarvelStockReadPosition get,
+                                        float sector_width,float sector_height)
+{
+    if(!a||!get||!isfinite(sector_width)||sector_width==0.f||
+       !isfinite(sector_height)||sector_height==0.f) return false;
+    MarvelRingPoint pos;
+    if(!get(ctx,a->id,&pos)||!isfinite(pos.x)) return false;
+    const float sx=pos.x/sector_width;
+    if(!isfinite(sx)) return false;
+    a->sector_x=sector_round_even(sx);
+    if(!get(ctx,a->id,&pos)||!isfinite(pos.y)) return false;
+    const float sy=pos.y/sector_height;
+    if(!isfinite(sy)) return false;
+    a->sector_y=sector_round_even(sy);
+    a->just_regained_focus=false;
+    return true;
+}
+
 static void sync_animation_coordinates(MarvelStockActorBase *a,MarvelRingPoint position)
 {
     const MarvelRingPoint offset=a->animation_offset;
