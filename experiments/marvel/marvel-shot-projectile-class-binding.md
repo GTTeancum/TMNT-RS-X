@@ -55,3 +55,8 @@ exposes the accepted camera permit/inset and supported actor rows' signed
 hull margins. The current complete typed role reader does not admit actual
 ShotProjectile; don't borrow another actor's hull or treat authored data as
 its live camera anchor or floor value.
+
+An [unapplied scene metadata reader extension](marvel-shot-scene-descriptors.md)
+adds the exact inherited Projectile and concrete Shot field descriptors to
+the existing typed prep catalog. The standalone pool template, effective
+instance overrides and actual native actor materialization remain unbound.

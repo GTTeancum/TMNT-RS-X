@@ -1,0 +1,103 @@
+--- a/cooked_stage01_roles.h
++++ b/cooked_stage01_roles.h
+@@ -17,3 +17,4 @@
+     MARVEL_COOKED_STAGE_SOUND_TRIGGER, MARVEL_COOKED_STAGE_ANIMATED_SPAWNER,
+-    MARVEL_COOKED_STAGE_PARTICLE_FX, MARVEL_COOKED_STAGE_BEETLE
++    MARVEL_COOKED_STAGE_PARTICLE_FX, MARVEL_COOKED_STAGE_BEETLE,
++    MARVEL_COOKED_STAGE_SHOT_PROJECTILE
+ } MarvelCookedStageType;
+--- a/cooked_stage01_roles.c
++++ b/cooked_stage01_roles.c
+@@ -30,5 +30,57 @@
+ static const Field actor[] = {
+     FLD(CollisionBox,I4), FLD(CollisionCameraBoundsOffsetHorizontal,I1),
+     FLD(CollisionCameraBoundsOffsetVertical,I1), END
+ };
++/* Direct fields only, in owned Read order. I1 is one Int32, not a byte. */
++static const Field projectile_source[] = {
++    FLD(ActivateDamageOnDeath,FLAG), FLD(ActivateDamageOnPostDeath,FLAG), FLD(ArmingDelay,F1),
++    FLD(AutoScrollStartingType,I1), FLD(BlinkOnDeath,FLAG), FLD(BounceAnim,ANIM),
++    FLD(BounceAttack,ATTACK), FLD(BounceCount,F2), FLD(BounceMinReboundSpeed,F1),
++    FLD(BounceReboundMultiplier,F2), FLD(BounceReflectAxisFactor,F2),
++    FLD(CanBeAboveScreenWhileDropping,FLAG), FLD(CanBlockPlayerProjectiles,FLAG),
++    FLD(CanCollideWithBoundaryX,FLAG), FLD(CanCollideWithBoundaryY,FLAG),
++    FLD(CanCollideWithCamera,FLAG), FLD(CanCollideWithCameraOnBottom,FLAG),
++    FLD(CanCollideWithCameraOnTop,FLAG), FLD(CanCollideWithPlayerProjectiles,FLAG),
++    FLD(CanCollideWithTiles,FLAG), FLD(CanDieBeforeArmingDelay,FLAG), FLD(CanFlipHorizontal,FLAG),
++    FLD(CanFlipVertical,FLAG), FLD(CanHitWallOnX,FLAG), FLD(CanHitWallOnY,FLAG),
++    FLD(CanHitWallOnZ,FLAG), FLD(CanTeleportToCenterOnDeath,FLAG), FLD(ChangeAnimDynamically,FLAG),
++    FLD(CustomAttackBoxOnDeath,I4), FLD(CustomAttackBoxOnDeathDuration,F1), FLD(CustomAttackTarget,I1),
++    FLD(DeathAnimationDuration,F1), FLD(DeathParticleFXPath,STR), FLD(DeathSound,SOUND),
++    FLD(DefaultPalette,ANIM_TEXTURE), FLD(Deflectable,FLAG), FLD(DeflectableByMelee,FLAG),
++    FLD(DeflectableByParry,FLAG), FLD(DieOnBlock,FLAG), FLD(DieOnDeflect,FLAG),
++    FLD(DieOnHitTarget,FLAG), FLD(DieOnHitWall,FLAG), FLD(DieOnOutsideScene,FLAG),
++    FLD(DieOnTimeLimit,FLAG), FLD(DieOnTripped,FLAG), FLD(DieWhenSpinFar,FLAG),
++    FLD(FlySoundLoop,SOUND), FLD(FlySoundLoopPlayWhenNotMoving,FLAG), FLD(HasAnimatedBoxes,FLAG),
++    FLD(HasCustomAttackBoxOnDeath,FLAG), FLD(HasShadow,FLAG), FLD(HitGroundAnimation,ANIM),
++    FLD(HitTargetSound,SOUND), FLD(HitWallSound,SOUND), FLD(HomingCanChangeDirectionX,FLAG),
++    FLD(HomingFieldOfVisionAngle,F1), FLD(HomingRotateToMovement,FLAG),
++    FLD(HomingTargetHeightRatio,F1), FLD(HomingTurnVelocity,F1), FLD(IsProjectileSticky,FLAG),
++    FLD(LinkToOwner,FLAG), FLD(MatchOwnerPalette,FLAG), FLD(MinimumTimeBeforeDestroyingOutside,F1),
++    FLD(NullifyDamageOnDeath,FLAG), FLD(PostDeathParticleFXPath,STR), FLD(PostDeathSound,SOUND),
++    FLD(ProjectileMoveType,I1), FLD(ReturnSound,SOUND), FLD(SpawnSound,SOUND), FLD(SpinAngleOffset,F1),
++    FLD(SpinAroundCount,I1), FLD(SpinBackWhenFar,FLAG), FLD(SpinMaxDistance,F1), FLD(SpinRadiusX,F1),
++    FLD(SpinRadiusXGrowthAcceleration,F1), FLD(SpinRadiusY,F1), FLD(SpinRadiusYGrowthAcceleration,F1),
++    FLD(StickToEnemyAnimation,ANIM), FLD(StopAnimationForBlinkOnDeath,FLAG),
++    FLD(TeleportToCenterOnDeathOffset,F2), FLD(TeleportToCenterOnDeathRandomRange,I4),
++    FLD(TimeLimit,F1), FLD(TrailParticleDelay,F1), FLD(TrailParticleSystemPath,STR), FLD(TripZone,I4),
++    FLD(VulnerabilityBoxDepth,F2), FLD(WaitForAnimationFinishForBlinkOnDeath,FLAG),
++    FLD(WaitToExplodeTimeAfterStick,F1), END
++};
++static const Field shot_projectile_source[] = {
++    FLD(ActiveAnimation,ANIM), FLD(ActiveAnimationReverseOnFlip,FLAG),
++    FLD(ActiveDiagonalDownAnimation,ANIM), FLD(ActiveDiagonalDownAnimationVerticalFlip,FLAG),
++    FLD(ActiveDiagonalUpAnimation,ANIM), FLD(ActiveVerticalDownAnimation,ANIM),
++    FLD(ActiveVerticalDownAnimationVerticalFlip,FLAG), FLD(ActiveVerticalUpAnimation,ANIM),
++    FLD(BlobAnimation,ANIM), FLD(DeathAnimation,ANIM), FLD(DeathGroundAnimation,ANIM),
++    FLD(IsStrictly2D,FLAG), FLD(PostDeathAnimation,ANIM), FLD(PreActiveAnimation,ANIM),
++    FLD(PreActiveAnimationReverseOnFlip,FLAG), FLD(PreActiveDiagonalDownAnimation,ANIM),
++    FLD(PreActiveDiagonalDownAnimationVerticalFlip,FLAG), FLD(PreActiveDiagonalUpAnimation,ANIM),
++    FLD(PreActiveVerticalDownAnimation,ANIM), FLD(PreActiveVerticalDownAnimationVerticalFlip,FLAG),
++    FLD(PreActiveVerticalUpAnimation,ANIM), FLD(RemoveAttackBoxWhenGrounded,FLAG),
++    FLD(RemoveShadowOnDeath,FLAG), FLD(RotateWithThrowDirection,FLAG),
++    FLD(ShadowOverrideAnimation,ANIM), FLD(ShadowSilhouetteCustomScale,F2), FLD(ShadowType,I1),
++    FLD(StartActiveOnRandomFrame,FLAG), END
++};
++_Static_assert(sizeof(projectile_source)/sizeof(projectile_source[0]) == 89, "Projectile fields plus END");
++_Static_assert(sizeof(shot_projectile_source)/sizeof(shot_projectile_source[0]) == 29, "ShotProjectile fields plus END");
+ static const Field character[] = {
+@@ -457,3 +509,4 @@
+         "ParisSerializer.SoundTriggerReadWriter","ParisSerializer.AnimatedEnemySpawnerReadWriter",
+-        "ParisSerializer.ParticleFXReadWriter","ParisSerializer.BeetleReadWriter"
++        "ParisSerializer.ParticleFXReadWriter","ParisSerializer.BeetleReadWriter",
++        "ParisSerializer.ShotProjectileReadWriter"
+     };
+@@ -483,3 +536,7 @@
+     bool ok;
+     switch(type) {
++    case MARVEL_COOKED_STAGE_SHOT_PROJECTILE:
++        ok=actor_base(&r,&s) && fields(&r,&s,"Projectile",projectile_source) &&
++           fields(&r,&s,"ShotProjectile",shot_projectile_source);
++        break;
+     case MARVEL_COOKED_STAGE_ENEMY:
+--- a/cooked_scene_role_bind.h
++++ b/cooked_scene_role_bind.h
+@@ -15,2 +15,4 @@
+     void (*discard)(void *,void *stage);
++    /* Prep-only catalog ownership. Never true for a native materialization sink. */
++    bool accept_serialized_shot_metadata;
+ } MarvelStage01ObjectSink;
+--- a/cooked_scene_role_bind.c
++++ b/cooked_scene_role_bind.c
+@@ -16,2 +16,4 @@
+     if (!texture&&type==MARVEL_COOKED_STAGE_UNSUPPORTED) return false;
++    if (type==MARVEL_COOKED_STAGE_SHOT_PROJECTILE&&!s->accept_serialized_shot_metadata)
++        return false;
+     void *candidate=NULL;
+--- a/cooked_stage01_catalog.c
++++ b/cooked_stage01_catalog.c
+@@ -63,2 +63,3 @@
+-        .world=x,.begin=begin,.role_field=role,.texture_actor=texture,.finish=commit,.discard=discard
++        .world=x,.begin=begin,.role_field=role,.texture_actor=texture,.finish=commit,.discard=discard,
++        .accept_serialized_shot_metadata=true
+     };
