@@ -13,7 +13,7 @@ Scope: static inspection of the owned Windows retail build, version 1.0.0.12208.
 
 1. Beetle is a terminal boss, not a midboss. A defeat enters the death sequence before the outro state. The outro gate waits for an optional in-world cutscene; the authority emits the mission-clear result once. New York has no Beetle outro object and carries a distinct post-credits scene reference.
 2. The result message packages the run. On the Story mission-clear path, the receiving HUD updates unlocks and requests saves for unique players if stage time is positive. This call site passes zero to the stage-progress score field; do not substitute the results-screen score without verifying a separate write path.
-3. New York's configured results delay is two seconds. That is a data value, not an observed elapsed time.
+3. New York starts its configured two-second delay at the mission-clear handoff, not at the KO. After the results panel leaves the screen, a separate post-results cutscene plays. The host waits for that scene to finish or become inactive, requests the last-stage save writes, and returns to Mission Select with a configured one-second black transition. These are separate configured timers, not a measured KO-to-menu time.
 4. The first runtime proof should capture the last regular wave, boss intro, defeat, a single completion event, result/save handoff, and a cold reload showing both successors unlocked. Validate solo first, then compare the wave and reinforcement sets at other player counts.
 
-Still open: live behavior, precise post-results presentation timing, full Beetle attack selection and input-level combat parity. Nothing in this note is proof of a working Xbox mission.
+Still open: live behavior, measured post-results presentation timing, full Beetle attack selection and input-level combat parity. Nothing in this note is proof of a working Xbox mission.
