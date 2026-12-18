@@ -33,3 +33,23 @@ Marvel Mersenne Twister. Reuse native Random storage and low-level draws.
 Retain Marvel's original session seeding and when it draws; do not assume
 TMNT's unseeded global fallback or special integer-range wrapper is
 Marvel behavior. No PRNG duplicate is listed among the product units.
+
+## Integration boundary
+
+The [explicit source list](marvel-delta-sources.txt) identifies additive
+Marvel units and deliberately omits prior opening experiments. It is not
+connected to a default make target. The following are source interfaces,
+not completed runtime features:
+
+| Native owner | Additive Marvel behavior | Remaining native connection |
+|---|---|---|
+| Existing Player/Character, actor slots and scene message bus | Fixed hero binding, own/reserve swaps and energy, inline attack notification, team-special readiness and overlay | Attach real PlayerInfo/hero slot state to the same native Actor instances. Bind live focus, lifetime and typed local messages; no network transport is claimed. |
+| Existing Character/RigidBody, authored settings and animator | Vertical flight and the WebSwing/WebPull entry/arc/contact policies | Connect actual controller and animator state hooks. The native body must support the true FallThru flag; the direct-attack boundary must surface the real result, not a Boolean surrogate. |
+| Existing CamBlock and Enemy | Wave admission/order differences, true camera midpoint, typed spawn installation/operations | Bind to one current native state and real authored records; keep the existing actor snapshot and body clocks. |
+| Existing Challenge/story/save services | Marvel event attribution, prerequisites, objective reward hooks, fixed hero XP and Vault | Supply actual title profile storage, stage identities, and published typed events. Do not snapshot the save before inline XP recipients finish. No TMNT save layout change. |
+| Existing actor overlay, animation, texture and draw services | Team-special prompt, Arc rope endpoint and draw geometry, death flash policy | Bind actual resolved assets/native draw rank, death state, player focus and authored settings. No in-engine or hardware proof. |
+
+Use one product selection boundary for the narrow hooks, not a branch per
+encounter. A missing body/actor/data provider remains unsupported. Where
+native TMNT still owns mechanics, the Marvel source carries the differing
+decision or typed adapter, not the foreign implementation.
