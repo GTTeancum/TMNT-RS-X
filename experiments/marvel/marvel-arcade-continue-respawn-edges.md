@@ -41,6 +41,16 @@ inside this branch. Do not repurpose lifeCount or NinjaPower, bypass the
 actual score setter, publish from generic enemy count, or award on direct
 reset writes to GamePlayerInfo.Score. The default native branch is unchanged.
 
+`marvel_arcade_score_credit.[ch]` implements only that opted-in score path.
+It materializes the single-precision conversion and division before
+bounded signed truncate, retaining one authored divisor read per quotient.
+Zero divisor or unsupported quotient conversion returns unavailable
+without pretending an earned credit; score was already written in the
+original order. The live GameInfo accessor and existing semantic sender
+are callbacks, not another counter/receive path. Do not compile this
+arithmetic with assumptions that discard proper float comparisons.
+There is no encoding of the retail message ID and no transport added.
+
 ## Outcome owners (not interchangeable)
 
 | Source landing point | Exact consequence |
