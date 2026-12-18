@@ -8,6 +8,8 @@ int marvel_smoke_combat_overlap(void);
 int marvel_smoke_animation_step(void);
 int marvel_smoke_single_hit(void);
 int marvel_smoke_team_swap(void);
+int marvel_smoke_ground_walk(void);
+int marvel_smoke_enemy_combat_gate(void);
 struct check { const char *name; int (*run)(void); };
 int main(void)
 {
@@ -18,7 +20,9 @@ int main(void)
         {"combat overlap", marvel_smoke_combat_overlap},
         {"attack clock", marvel_smoke_animation_step},
         {"single hit", marvel_smoke_single_hit},
-        {"grounded team swap", marvel_smoke_team_swap}
+        {"grounded team swap", marvel_smoke_team_swap},
+        {"neutral ground walk", marvel_smoke_ground_walk},
+        {"enemy dispatch and hurt clock", marvel_smoke_enemy_combat_gate}
     };
     unsigned count = sizeof checks / sizeof checks[0];
     unsigned failed = 0;
