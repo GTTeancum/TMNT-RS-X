@@ -7,6 +7,7 @@
 #define main marvel_unused_static_viewer
 #include "nxdk_sprite_viewer.c"
 #undef main
+#include <errno.h>
 #include "first_encounter_core.c"
 
 #define SCENE_FILE "D:\\marvel\\encounter.mvc"
@@ -82,7 +83,7 @@ static int open_ground(uint32_t **ground)
 {
     FILE *fp = fopen(GROUND_FILE, "rb");
     if (!fp)
-        return 0;
+        return errno == ENOENT ? 0 : -1;
     uint8_t h[8], row[GROUND_W * 4];
     uint32_t *colors = NULL;
     if (fread(h, 1, sizeof h, fp) != sizeof h || memcmp(h, "MVG1", 4) ||
