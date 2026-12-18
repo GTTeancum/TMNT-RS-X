@@ -11,6 +11,8 @@ import sys
 
 from recover_combat import ParseError, get_many
 from replay_ground_swap import clean_swap_settings
+from replay_ground_walk import movement_settings
+from recover_stage_backdrop import SCENE, first_camera
 
 
 class Frame(C.Structure):
@@ -28,13 +30,19 @@ class Config(C.Structure):
     )] + [("swap_cost", C.c_int32)]
 
 
+class WalkConfig(C.Structure):
+    _fields_ = [(n, C.c_int32) for n in ("start_x", "start_y", "victim_x", "victim_y")] + [
+        ("speed", C.c_float * 2), ("acceleration", C.c_float * 2)
+    ]
+
+
 class Witness(C.Structure):
     _fields_ = [("active_hero", C.c_uint), ("attack_frame", C.c_size_t)] + [
         (n, C.c_int32) for n in ("hero_hp", "hero_energy", "hero_ammo", "victim_hp", "damage")
     ] + [(n, C.c_bool) for n in ("attacking", "duplicate", "swapped")]
 
 
-def run(archive, fixture, native, mismatch=False):
+def run(archive, fixture, native, mismatch=False, with_walk=False):
     if not 0 < fixture.stat().st_size <= 1024 * 1024:
         raise ParseError("invalid or oversized private fixture")
     data = json.loads(fixture.read_text())
@@ -83,6 +91,43 @@ def run(archive, fixture, native, mismatch=False):
         return w
 
     try:
+        if with_walk:
+            config, anchors = movement_settings(archive)
+            cx, cy, _ = first_camera(get_many(archive, [SCENE])[SCENE])
+            hx, hy, _ = anchors["PlayerSpawner"]["position"]
+            bx, by, _ = anchors["BugTrooperMelee_001"]["position"]
+            speeds = (C.c_float*2)(*(v["speed"] for v in config))
+            accel = (C.c_float*2)(*(v["acceleration"] for v in config))
+            ecfg = WalkConfig(int(hx-cx), int(hy-cy), int(bx-cx), int(by-cy), speeds, accel)
+            enable = lib.marvel_first_encounter_enable_walk
+            enable.argtypes = [C.c_void_p, WalkConfig]
+            enable.restype = C.c_bool
+            advance = lib.marvel_first_encounter_walk
+            advance.argtypes = [C.c_void_p, C.c_int, C.c_float]
+            advance.restype = C.c_bool
+            get_x = lib.marvel_first_encounter_actor_x
+            get_x.argtypes = [C.c_void_p]
+            get_x.restype = C.c_float
+            if not enable(f, ecfg) or get_x(f) != ecfg.start_x:
+                raise ParseError("native scene rejected authored spawn placement")
+            reach = ecfg.victim_x + hurt[0] - boxes[0][0] - boxes[0][2] + 1
+            x, v, walk_ticks = float(ecfg.start_x), 0.0, 0
+            for direction in (1, 0):
+                for _ in range(240):
+                    if (direction and x >= reach) or (not direction and not v):
+                        break
+                    v = min(speeds[0], v + accel[0]/60) if direction else max(0, v-accel[0]/60)
+                    x += v / 60
+                    if not advance(f, direction, 1/60) or abs(get_x(f) - x) > 0.002:
+                        raise ParseError("native walk did not match fixture reference")
+                    if run_tick().damage:
+                        raise ParseError("walk produced damage before attack")
+                    walk_ticks += 1
+                else:
+                    raise ParseError("did not complete walk or braking")
+            if not reach <= get_x(f) < ecfg.victim_x:
+                raise ParseError("stopped outside the requested attack range")
+            print(f"PASS: walked from authored spawn and braked in range ({walk_ticks} ticks).")
         if run_tick().active_hero != 0:
             raise ParseError("wrong opening hero")
         if not run_tick(edge=True).attacking:
@@ -113,9 +158,10 @@ def main():
     for key in ("archive", "fixture", "library"):
         p.add_argument(key, type=Path)
     p.add_argument("--inject-mismatch", action="store_true")
+    p.add_argument("--walk", action="store_true", help="start from the authored seat spawn")
     a = p.parse_args()
     try:
-        run(a.archive, a.fixture, a.library, a.inject_mismatch)
+        run(a.archive, a.fixture, a.library, a.inject_mismatch, a.walk)
     except (OSError, ValueError, IndexError, KeyError, TypeError) as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1
