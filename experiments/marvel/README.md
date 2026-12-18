@@ -50,6 +50,21 @@ The encounter package builder needs Pillow in addition to the host runner's depe
 
 The fixture maps **X** to the first basic attack, **LT release** to the clean hero swap, and left/right stick or D-pad to the optional horizontal walk. With `--walk-visuals` it shows the recovered walk-start and loop frames, including Captain America’s shield. This fixture does not recreate the short-tap sprint animation guard. Walking has no world/body collisions, no vertical movement, and no scrolling camera; the enemy is a fixed target. The XBE links and its private disc has been read back byte-for-byte, but DVD reading, display and controller input have not been boot-tested.
 
+## Live Linux input/render check
+
+Use the same privately staged five sidecars as the Xbox encounter fixture above. With Linux SDL2, Clang/LLVM (including `lli`) and the prepared nxdk headers, run:
+
+```sh
+SDL_VIDEODRIVER=dummy NXDK_DIR=/path/to/nxdk \
+    bash run_host_encounter.sh "$XBE_DIR/marvel" --exercise
+```
+
+This runs keyboard events through a 60 Hz C input and rendering loop, compares the SDL readbacks to the live buffers, and checks horizontal motion, a single hit and a release-triggered swap. On Linux with a display, omit `SDL_VIDEODRIVER=dummy` and `--exercise` for a window with Left/Right, X, Tab release, and Esc. The window path is not display-tested here. The offscreen SDL pass is separate from Xbox boot and does not run autonomous enemies.
+
+### First enemy replay
+
+The host suite separately exercises one authored ordinary Bug attack after its slot and token are granted. In the controlled post-drop-in replay it starts at its New York scene anchor, enters its right-close slot, brakes through anticipation, and hits the stationary hero once using the authored strike and hurt boxes. Slot arbitration, attack RNG, world obstacles, drop-in, and hero defenses are not represented by this test.
+
 ## Build and data isolation
 
 This directory is outside the Xbox preparation script's recursive source scan. It holds recovery code, offline tests, and reverse-engineering notes; no stock TMNT target includes it. Any later native experiment must use its own staging/build path without changing what the stock TMNT build consumes.
