@@ -1,0 +1,47 @@
+diff --git a/source/projectile.c b/source/projectile.c
+--- a/source/projectile.c
++++ b/source/projectile.c
+@@ -631,7 +631,16 @@
+ static const char* currentDeathAnimation(const Projectile* p)
+ {
+ 	return !p->isDeathByGroundHit || !p->data->deathGroundAnimation[0] ? p->data->deathAnimation : p->data->deathGroundAnimation;
+ }
+ 
++#ifdef TMNX_MARVEL_FIXED_SHOT_DEATH_TIMING
++/* Explicit product provider: prove this live actor generation is a true base
++ * Marvel ShotProjectile, authored fixed Normal, and already admitted to this
++ * nonblink Dead phase with the exact currently bound death/post-death rows
++ * and the existing transition callbacks. PROJ_CLASS_BASE alone is not proof.
++ * This is a synchronous read-only query; no lifetime or state mutations. */
++extern bool marvelVerifiedFixedShotDeathTick(const Projectile* p, const Scene* s, int deathId);
++#endif
++
+ static void stateDead(Projectile* p, Scene* s, int step, float dt)
+ {
+@@ -678,5 +687,15 @@
+ 			}
+ 		} else {
++		#ifdef TMNX_MARVEL_FIXED_SHOT_DEATH_TIMING
++			bool advanceAfterTransition = false;
++			if (d->projClass == PROJ_CLASS_BASE && !isThrowable(p) && death[0] &&
++			    d->deathAnimationDuration > 0) {
++				const int liveDeathId = animFind(c->anim.set, death);
++				if (liveDeathId >= 0 && c->anim.anim == liveDeathId)
++					advanceAfterTransition = marvelVerifiedFixedShotDeathTick(p, s, liveDeathId);
++			}
++			if (!advanceAfterTransition)
++		#endif
+ 			p->deathTimer += dt;
+ 			int deathId = death[0] ? animFind(c->anim.set, death) : -1;
+ 			int postId = d->postDeathAnimation[0] ? animFind(c->anim.set, d->postDeathAnimation) : -1;
+@@ -703,6 +722,10 @@
+ 			} else if ((d->postDeathAnimation[0] || c->anim.anim == postId) && c->anim.finished) {
+ 				p->deathComplete = true;
+ 			}
++		#ifdef TMNX_MARVEL_FIXED_SHOT_DEATH_TIMING
++			if (advanceAfterTransition)
++				p->deathTimer += dt;
++		#endif
+ 		}
+ 		if (p->deathComplete) {
+ 			animatorStop(&c->anim);

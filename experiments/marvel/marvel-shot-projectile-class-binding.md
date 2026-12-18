@@ -26,3 +26,9 @@ frame-zero messages are both absent and timing/metadata are verified. A
 native setter's inline frame events are not equivalent to the original
 Shot setter. Reverse, pre-active and dynamic/lifecycle differences remain
 unsupported; no class can be materialized from this source alone.
+
+An [unapplied timing patch](marvel-shot-death-timing.md) isolates a
+candidate correction at the already existing native Dead tick's one timer
+advance. It does not implement a provider, death-entry effects, or
+projectile materialization. Leave disabled until the true class and native
+callback equivalence are established.
