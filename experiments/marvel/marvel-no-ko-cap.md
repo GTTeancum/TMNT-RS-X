@@ -43,3 +43,9 @@ points), 0x002a–0x0061 (actor/effect/phase/float threshold), 0x0063–0x0085
 (reinforcement snapshots and actual virtual Hurt), DamageInfoEx.SetDamage,
 DamageInfoEx.Clone, Character.get_CanBeArmored and the two Character.Hurt
 overloads. Source-only; nothing compiled, tested, run or published.
+
+The [native cap call boundary](marvel-native-armor-no-ko-call-boundary.md)
+and [scoped effective-type borrow](marvel-native-cap-provenance-lifetime.md)
+preserve the working copy's own raw and presence-tagged fields. A live
+effective type must be observed separately from authored AttackStats.
+No pointer-keyed registry or native vtable change is introduced.

@@ -16,3 +16,8 @@ Static comparison (no native edits). Native main blobs: frontend.c 7d88ca90e2f60
 - Native save.c has CRC/temp-file replacement and optional background writer; its public saveGet/write/writeLater operate specifically on one TSAV save, and queue one native snapshot. Marvel Story marker is per unique actual profile name-keyed payload and marks each state save-enabled/requested. Keep TSAV unchanged. Only reuse the physical durability/async storage service once a legitimate product profile provider can submit a typed immutable snapshot and faithfully schedule it; do not call native saveGet or fill native lastStagePlayed directly during Marvel launch. Story completion and per-hero XP modules already have distinct contracts; do not call them for starting an episode.
 
 **No-enable:** exact owner boundary is normal Story local-host Accept after real readiness and committed prior mission selection; deliver actual owner/stage/profile into existing reused platform/scene services when those product providers exist. Existing frontend/title cannot supply that receipt or execute the product save/mission transition. Do not add a callback that pretends to supply data, mutate default main/Story/save paths, or implement a new route today. No build/test/run/export/push.
+
+The [Continue resolution audit](marvel-story-continue-resolution.md)
+keeps the nonempty saved marker gate separate from exact authored menu-node
+lookup and final host/lock confirmation. Native numbered stage selection
+and WorldMap graph fallback are not substitutes.
