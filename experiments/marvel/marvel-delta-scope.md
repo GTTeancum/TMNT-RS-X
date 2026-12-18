@@ -75,3 +75,10 @@ marks where the existing outer Story loop can borrow a verified persistent
 roster without tying it to one stage. It does not create the roster or
 establish parity for TMNT's stage-number, secrets, or world-map policies.
 No stock Story source is changed on this branch.
+
+The [global factory plan](marvel-global-player-factory-plan.md) places
+Marvel's ordered CharacterManager readiness before title, not at Story or
+room entry. It reuses native asset loading and provenance where verified,
+but native per-stage Player assets and generic scene pool growth do not
+constitute a detached global Player factory. No global pinning or fallback
+factory is enabled.
