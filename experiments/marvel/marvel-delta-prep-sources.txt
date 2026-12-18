@@ -4,6 +4,7 @@ marvel_extension_project.c
 marvel_spawn_recipe_project.c
 marvel_delta_vault_catalog.c
 marvel_corps_catalog_project.c
+marvel_damage_prep_project.c
 marvel_flight_settings_projection.c
 # Prep-only WebPull atlas projection (referenced by the exporter, not a C TU):
 # marvel_web_pull_ext_project.h

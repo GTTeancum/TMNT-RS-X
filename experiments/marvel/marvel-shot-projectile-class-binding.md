@@ -37,3 +37,9 @@ The [no-bounce wall response](marvel_shot_projectile_wall_response.h) is
 only the verified post-contact policy. It preserves true authority/arming
 gates and source ground-stop/typed animation behavior. It does not provide
 native collision-prefix parity or select an unverified projectile.
+
+The [optional contact snapshot](marvel_shot_contact_capture.h) is scoped to
+actual, independently equivalent channels after a completed native body step.
+Playfield aggregate includes body response; it is not a tile-only snapshot.
+Camera equivalence is independent. Unobserved or unsupported does not mean
+zero. No capture is installed and no collision solver changed.
