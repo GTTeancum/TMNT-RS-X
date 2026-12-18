@@ -16,4 +16,6 @@ marvel_native_spawn_binding.c
 marvel_native_spawn_ops.c
 marvel_objective_attack_match.c
 marvel_partner_policy.c
+marvel_result_xp.c
+marvel_web_arc.c
 marvel_web_entry.c

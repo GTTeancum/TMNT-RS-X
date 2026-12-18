@@ -45,7 +45,7 @@ typedef struct {
 
 typedef struct {
     void *ctx;
-    /* Borrow payload for synchronous scene dispatch; preserve both genuine send flags. */
+    /* Borrow payload for synchronous scene dispatch; preserve send-over-network and reliable flags. */
     void (*send)(void *, Scene *, SceneObject *, int, const MarvelTeamMsg *, bool, bool);
     int32_t (*next_stock_random_int)(void *);
     void (*clear_special_release_buffer)(void *, void *actor);
@@ -75,9 +75,9 @@ static inline int marvel_ts_find(const MarvelTeamIDs *list, uint8_t id)
     return -1;
 }
 static inline void marvel_ts_send(const MarvelTeamOwner *o, const MarvelTeamOps *ops,
-    int message, const MarvelTeamMsg *data, bool network, bool flag2)
+    int message, const MarvelTeamMsg *data, bool send_over_network, bool reliable)
 {
-    ops->send(ops->ctx, o->scene, o->self.object, message, data, network, flag2);
+    ops->send(ops->ctx, o->scene, o->self.object, message, data, send_over_network, reliable);
 }
 static inline bool marvel_ts_announce_after_valid_hold(MarvelTeamOwner *o, const MarvelTeamOps *ops)
 {

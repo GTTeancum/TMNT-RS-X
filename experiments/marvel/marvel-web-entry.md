@@ -25,3 +25,14 @@ This is the verified entry/adjust portion only. Rooted swing movement,
 rope presentation, kick hit handling, and actual player admission remain
 separate source cases. Unimplemented action/transport is not silently
 treated as an ordinary TMNT jump. No tests/build/render.
+
+`marvel_web_arc.c` now adds the distinct swing geometry/parameter phases.
+The body-target phase runs after audio/shared attack and freeze gates; it
+uses actual anchored position, facing, angle and radius to feed existing
+native displacement, not to teleport the actor. The numeric tail is
+after the real input / wall / direction-reversal branches: approach the
+authored radius speed, approach its target radius, advance/cap angle,
+wrap at original float pi bounds, then shorten on a real Z collision. A
+source-owned lean flag modifies angular limits; the native geometry,
+input and owner decide when to apply it. Startup anchor selection,
+reversal/stop branches and rope rendering are not claimed here.
