@@ -1,0 +1,55 @@
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -499,6 +499,51 @@
+ 	v->ok = animLoadSheetsShared(&v->view, data, row, owner);
+ 	return v->ok ? &v->view : NULL;
+ }
++
++#ifdef TMNX_MARVEL_EXTERNAL_ANIM_LEASE
++#include "marvel_native_external_anim.h"
++
++/* Address-only check, including inactive slots. The asserted external lease
++ * must not be a DataSet entry, a prior cleared slot, or a native SheetSet view. */
++static bool externalActorAnimAddress(const AnimSet* data)
++{
++	if (!data)
++		return false;
++	for (int i = 0; i < MAX_DATA_SETS; i++)
++		if (data == &gDataSets[i].set)
++			return false;
++	for (int i = 0; i < MAX_SHEET_SETS; i++)
++		if (data == &gSheetSets[i].view)
++			return false;
++	return true;
++}
++
++bool marvelNativeBorrowExternalActorAnim(const MarvelExternalAnimProvider* owner,
++                                        MarvelExternalAnimLease lease, const AnimSet** out)
++{
++	const AnimSet* data = NULL;
++	if (!owner || !owner->borrow_live || !out || !lease.asset_identity || !lease.owner_generation ||
++	    !owner->borrow_live(owner->ctx, lease, &data) || !externalActorAnimAddress(data) ||
++	    !data->blob || !data->hdr || data->sheets || data->sheetState || data->sheetUsed ||
++	    data->sheetTop || data->sharesSheets)
++		return false;
++	*out = data;
++	return true;
++}
++
++bool marvelNativeExternalAnimHasNoCachedSheetViews(const AnimSet* data)
++{
++	if (!externalActorAnimAddress(data))
++		return false;
++	for (int i = 0; i < gSheetSetCount; i++)
++		if (gSheetKeys[i].data == data)
++			return false;
++	for (int i = 0; i < SHEET_MEMO; i++)
++		if (gSheetMemo[i].data == data)
++			return false;
++	return true;
++}
++#endif
+ 
+ // The playtest log's memory report at a stage's start: graphics memory free, the tables' use, and the sets holding the
+ // most
