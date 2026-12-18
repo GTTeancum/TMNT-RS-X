@@ -24,11 +24,17 @@ def render(args):
         raise ValueError("fixture or trace exceeds the safety limit")
     data = json.loads(args.fixture.read_text())
     trace = json.loads(args.trace.read_text())
-    names = ("ready", "hit", "same attack suppressed", "reserve in control")
+    if args.native_walk and args.ground is None:
+        raise ValueError("the authored walk view needs its matched ground crop")
+    names = (("ready", "walk ended", "hit", "reserve in control") if args.native_walk
+             else ("ready", "hit", "same attack suppressed", "reserve in control"))
     selected = [next(r for r in trace if r["event"] == event) for event in names]
-    if [(r["hero"], r["bug_hp"]) for r in selected] != [
+    expected = ([
+        ("spider", 100), ("spider", 100), ("spider", 80), ("cap", 80)
+    ] if args.native_walk else [
         ("spider", 100), ("spider", 80), ("spider", 80), ("cap", 80)
-    ]:
+    ])
+    if [(r["hero"], r["bug_hp"]) for r in selected] != expected:
         raise ValueError("unexpected trace result")
     wanted = {path for atlas, palette, _ in ASSETS.values()
               for path in (atlas, palette) if path is not None}
@@ -61,7 +67,7 @@ def render(args):
     for i, row in enumerate(selected):
         panel = backdrop.copy() if backdrop else Image.new("RGBA", (pw, ph), (23, 28, 43, 255))
         draw = ImageDraw.Draw(panel)
-        y_shift = 86 if backdrop else 0
+        y_shift = 86 if backdrop and not args.native_walk else 0
         if not backdrop:
             draw.rectangle((0, 125, pw-1, 166), fill=(35, 43, 59))
             draw.line((0, 125, pw-1, 125), fill=(78, 93, 119))
@@ -93,6 +99,7 @@ def main():
     for key in ("archive", "fixture", "trace", "out"):
         p.add_argument(key, type=Path)
     p.add_argument("--ground", type=Path, help="optional private MVG1 Stage01 crop")
+    p.add_argument("--native-walk", action="store_true", help="render the authored-spawn C walk trace")
     try:
         render(p.parse_args())
     except (OSError, TypeError, ValueError, KeyError, IndexError, StopIteration) as e:
