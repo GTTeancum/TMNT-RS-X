@@ -5,6 +5,12 @@ set -euo pipefail
 umask 077
 : "${NXDK_DIR:?Set NXDK_DIR to a prepared pinned nxdk checkout}"
 export NXDK_DIR
+case "${1:-}" in
+    '') variant=default ;;
+    --bug-sequence) variant=bug ;;
+    *) printf '%s\n' 'Usage: build_xbox_smoke.sh [--bug-sequence]' >&2; exit 2 ;;
+esac
+if [ "$#" -gt 1 ]; then exit 2; fi
 PATH="$NXDK_DIR/bin:$PATH"
 src="$(cd -- "$(dirname -- "$0")" && pwd)"
 pin=848bc0e9b4cfbc07905b95acd63d7a08f82f89dc
@@ -16,10 +22,20 @@ work="$(mktemp -d /tmp/marvel-xbox-smoke.XXXXXX)"
 printf 'Private build directory: %s\n' "$work"
 flags=(-std=c99 -ffunction-sections -fdata-sections -fno-fast-math -Wall -Wextra -Werror -Wno-unused-command-line-argument)
 objs=()
+compile_checks() {
 while read -r unit macro; do
     nxdk-cc "${flags[@]}" -D"$macro" -D"main=marvel_smoke_$unit" -c "$src/$unit.c" -o "$work/$unit.obj"
     objs+=("$work/$unit.obj")
-done <<'SPECS'
+done
+}
+extra=()
+if [[ $variant == bug ]]; then
+    compile_checks <<'BUG_SPEC'
+first_bug_sequence MARVEL_FIRST_BUG_SEQUENCE_TEST
+BUG_SPEC
+    extra=(-DMARVEL_SMOKE_FIRST_BUG)
+else
+    compile_checks <<'SPECS'
 wave_rules MARVEL_WAVE_RULES_TEST
 wave_clock MARVEL_WAVE_CLOCK_TEST
 story_result MARVEL_STORY_RESULT_TEST
@@ -32,7 +48,8 @@ enemy_combat_gate MARVEL_ENEMY_COMBAT_GATE_TEST
 enemy_range MARVEL_ENEMY_RANGE_TEST
 enemy_seek MARVEL_ENEMY_SEEK_TEST
 SPECS
-nxdk-cc "${flags[@]}" -c "$src/smoke_main.c" -o "$work/smoke_main.obj"
+fi
+nxdk-cc "${flags[@]}" "${extra[@]}" -c "$src/smoke_main.c" -o "$work/smoke_main.obj"
 lib="$NXDK_DIR/lib"
 libs=("$lib/xboxkrnl/libxboxkrnl.lib")
 for n in libpdclib winmm libwinapi libnxdk_hal libnxdk libpbkit nxdk_usb libxboxrt libzlib libpng libjpeg; do
