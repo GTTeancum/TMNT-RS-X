@@ -90,3 +90,17 @@ does not establish readiness, persistence, or network support. The
 [base reaction armor query](marvel-attack-effect-armor-seams.md) separates
 live actor armor from current-attack protection and does not implement
 grab, lethal cap or invincibility checks.
+
+[Story Continue selection](marvel-story-continue-resolution.md) consumes
+the saved key and the actual authored menu graph, not the native TMNT map's
+stage number. It does not construct the map or grant launch permission.
+The [Story writer boundary](marvel-story-save-lease-boundary.md) separates
+the original request-to-save from the later eligible serialization, and
+keeps the existing TMNT save file untouched.
+
+The [native hit ownership map](marvel-native-damage-producer-map.md) follows
+where the existing engine creates, copies, and reuses hits. A typed
+attack-row reference is not enough to recover a live hit's current damage
+type after a mutation. The narrow proposed adapter borrows that type for
+the original synchronous Hurt call only; persistent hits and hit results
+require their own proven ownership.
