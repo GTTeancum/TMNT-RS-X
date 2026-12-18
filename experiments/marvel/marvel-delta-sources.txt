@@ -1,0 +1,9 @@
+# Candidate Marvel-only translation units for the native TMNT core.
+# Explicit product selection/integration still required; not a build target.
+# Do not glob experiments/marvel: earlier diagnostics and duplicate engine code
+# are deliberately excluded. Declaration/inlined policy headers are not units.
+marvel_camblock_policy.c
+marvel_delta_vault.c
+marvel_delta_vault_catalog.c
+marvel_mission_gate.c
+marvel_partner_policy.c
