@@ -49,3 +49,9 @@ verified authored camera and world-boundary flags onto the real native
 body. With camera collision disabled it clears the semantic mask bit while
 preserving existing top and bottom fields. It is not a camera geometry
 equivalence claim and is not installed.
+
+The [authored camera prep projection](marvel_camera_authored_prep.h)
+exposes the accepted camera permit/inset and supported actor rows' signed
+hull margins. The current complete typed role reader does not admit actual
+ShotProjectile; don't borrow another actor's hull or treat authored data as
+its live camera anchor or floor value.
