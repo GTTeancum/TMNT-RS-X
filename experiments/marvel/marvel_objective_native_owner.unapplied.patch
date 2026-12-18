@@ -1,0 +1,75 @@
+diff --git a/source/challenge.h b/source/challenge.h
+--- a/source/challenge.h
++++ b/source/challenge.h
+@@ -29,3 +29,8 @@
+ } Challenges;
+ 
++// Low-level native slot lifecycle. Caller owns metadata, mode, selection, order and save effects.
++Challenge* challengesAppendOwned(Challenges* ch, const LvlChallenge* data);
++void challengeResetOwnedState(Challenge* c, int effectiveCount);
++void challengeRestoreOwnedCompleted(Challenge* c);
++
+ // GameInfo.StartStage in story mode: the level's challenges for that difficulty, reset (ResetChallenges), those the
+diff --git a/source/challenge.c b/source/challenge.c
+--- a/source/challenge.c
++++ b/source/challenge.c
+@@ -8,23 +8,42 @@
+ #include "settings.h"
+ 
+-void challengesStart(Challenges* ch, const LvlSettings* settings, int difficulty,
+-                     bool (*completedAlready)(const uint8_t guid[16]))
+-{
+-	ch->count = 0;
+-	for (int i = 0; i < settings->challengeCount && i < 9; i++) {
+-		const LvlChallenge* d = &settings->challenges[i];
+-		if (d->difficulty != difficulty || ch->count >= CHALLENGE_MAX)
+-			continue;
+-		Challenge* c = &ch->items[ch->count++];
+-		memset(c, 0, sizeof(*c));
+-		c->data = d;
+-		// ResetChallenges, then CheckAlreadyCompleted
+-		c->remaining = d->count;
+-		if (completedAlready && completedAlready(d->id)) {
+-			c->completed = true;
+-			c->remaining = 0;
+-		}
++Challenge* challengesAppendOwned(Challenges* ch, const LvlChallenge* data)
++{
++	if (!ch || !data || ch->count < 0 || ch->count >= CHALLENGE_MAX)
++		return NULL;
++	Challenge* c = &ch->items[ch->count++];
++	memset(c, 0, sizeof(*c));
++	c->data = data;
++	return c;
++}
++
++void challengeResetOwnedState(Challenge* c, int effectiveCount)
++{
++	c->completed = false;
++	c->remaining = effectiveCount;
++	c->failed = false;
++	c->defeatedCount = 0;
++}
++
++void challengeRestoreOwnedCompleted(Challenge* c)
++{
++	c->completed = true;
++	c->remaining = 0;
++}
++
++void challengesStart(Challenges* ch, const LvlSettings* settings, int difficulty,
++                     bool (*completedAlready)(const uint8_t guid[16]))
++{
++	ch->count = 0;
++	for (int i = 0; i < settings->challengeCount && i < 9; i++) {
++		const LvlChallenge* d = &settings->challenges[i];
++		if (d->difficulty != difficulty || ch->count >= CHALLENGE_MAX)
++			continue;
++		Challenge* c = challengesAppendOwned(ch, d);
++		challengeResetOwnedState(c, d->count);
++		if (completedAlready && completedAlready(d->id))
++			challengeRestoreOwnedCompleted(c);
+ 	}
+ }
+ 
+ // The settings' pairs of a kind (0 enemies' groups, 1 attacks' groups, 2 hurt-from types) have (a, b)
