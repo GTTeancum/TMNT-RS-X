@@ -17,3 +17,7 @@ Source-only trace. The bridge is an opt-in product context route and real dynami
 - UpdateProgress resolves GetLocalHost's real typed SaveGame. Absent or mistyped profile returns without seeding lock state/counts; Reset's initial can-spend=false remains in effect on initial setup. Center is marked unlocked only within actual UpdateProgress. For other *live* selection Tag rows it queries IsUnlocked, counts seen types and unlocked per type, applies icon lock state, updates actual collection labels for types present only and CubeCollectionValue = float(max(earned-spent, 0)). Existing earned/spent/affordability callbacks own the math and gameplay. No profile is not a fabricated locked grid, no purchase grant, and no substitute source type.
 
 marvel_vault_menu_layout.[ch] stages only the verified ordered procedural geometry and exact typed item identity fastened to shared menu positions. The actual cleared controls, dynamic paired materializer, metadata, profile, localization and context registration remain caller responsibilities. No compilation, tests, export, or push.
+
+The [typed item metadata](marvel-vault-menu-materialization.md) now
+captures the full authored catalog rows through the existing parser.
+It does not create the live menu-owned control pairs or resolve their art.
