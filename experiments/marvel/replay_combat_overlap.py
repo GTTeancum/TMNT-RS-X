@@ -1,8 +1,8 @@
 """Exercise the C overlap filter with locally recovered authored boxes.
 
-Args: private combat_fixture.json, shared overlap and animation libraries.
+Args: private combat_fixture.json and the three shared C libraries.
 Positions, activity and mask values are controlled test inputs, not a
-recording of an actual match. No damage is simulated.
+recording of an actual match. Damage uses a deliberately neutral fixture.
 """
 import argparse
 import ctypes as C
@@ -20,6 +20,13 @@ class Box(C.Structure):
     ]
 
 
+class HitVictim(C.Structure):
+    _fields_ = [
+        ("hp", C.c_int32), ("invulnerable", C.c_bool), ("can_be_hurt", C.c_bool),
+        ("ids", C.POINTER(C.c_uint32)), ("used", C.c_size_t), ("capacity", C.c_size_t),
+    ]
+
+
 def project(rect, depth, actor, x=0, y=0, z=0, facing_left=False):
     # Controlled fixture has scale 1, origin zero and no rotation.
     rx, ry, w, h = rect
@@ -31,7 +38,7 @@ def project(rect, depth, actor, x=0, y=0, z=0, facing_left=False):
                y + depth[0], y + depth[1], 1, actor, True)
 
 
-def run(fixture, library, animation_library):
+def run(fixture, library, animation_library, hit_library):
     if fixture.stat().st_size > 1024 * 1024:
         raise ValueError("oversize combat fixture")
     data = json.loads(fixture.read_text())
@@ -91,6 +98,16 @@ def run(fixture, library, animation_library):
     current = C.c_size_t(0)
     left = C.c_float(durations[0])
     tick_checks = 0
+    accept = C.CDLL(str(hit_library.resolve())).marvel_accept_single_hit
+    accept.argtypes = [C.POINTER(HitVictim), C.c_uint32, C.c_float, C.POINTER(C.c_int32)]
+    accept.restype = C.c_int
+    seen = (C.c_uint32 * 4)()
+    victim = HitVictim(100, False, True, seen, 0, len(seen))
+    # No-defense/neutral fixture, not the output of a retail damage trace.
+    neutral_damage = attack["base_damage"]
+    landed = []
+
+
 
     def tick(dt, expected_status, expected_frame, hit_expected):
         nonlocal tick_checks
@@ -102,6 +119,10 @@ def run(fixture, library, animation_library):
                   for rect, _ in frame["attack_boxes"])
         if hit != hit_expected:
             raise ValueError("wrong hit candidate during authored animation stepping")
+        if hit:
+            delta = C.c_int32()
+            status = accept(C.byref(victim), 1, neutral_damage, C.byref(delta))
+            landed.append((status, delta.value, victim.hp))
         tick_checks += 1
 
     normal = project(attack_rect, atk_depth, 1)
@@ -115,7 +136,10 @@ def run(fixture, library, animation_library):
     tick(1.0, 1, 3, False)
     tick(1.0, 1, 4, False)
     tick(1.0, 2, 4, False)
-    print(f"PASS: {checks} authored-box comparisons and {tick_checks} animation-tick comparisons.")
+    if landed != [(2, 20, 80), (0, 0, 80)] or victim.used != 1:
+        raise ValueError("neutral first hit did not apply once across repeated active ticks")
+    print(f"PASS: {checks} authored-box checks, {tick_checks} animation ticks, "
+          "one neutral hit and one suppressed repeat.")
 
 
 def main():
@@ -123,9 +147,10 @@ def main():
     p.add_argument("fixture", type=Path)
     p.add_argument("library", type=Path)
     p.add_argument("animation_library", type=Path)
+    p.add_argument("hit_library", type=Path)
     args = p.parse_args()
     try:
-        run(args.fixture, args.library, args.animation_library)
+        run(args.fixture, args.library, args.animation_library, args.hit_library)
     except (OSError, TypeError, ValueError, KeyError, IndexError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
