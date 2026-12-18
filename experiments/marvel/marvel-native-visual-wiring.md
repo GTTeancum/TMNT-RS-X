@@ -17,3 +17,18 @@ Pinned baseline TMNT main f9c48820a0e655d14800647e3165ed97195a81b6. Current isol
 - **Draw dispatch**: existing `source/game.c:3123–3141, 3146–3184, 3513–3515` carries c.flash into StageActor; `source/stage.c:847–857,1062–1108,1143–1161` consumes ordinary tint, weapon and later overlay. These are reusable plumbing, not evidence of exact Marvel sprite Flash/dim: retail Character.Render @0089–00a7 does replay after body, also actual palette index red +.0015 sampling/cutout; current native packer loses raw index identity (see /agent_notes/mci-tmnt-native-render-delta.md). Keep visual release behind exact effected palette/material carrier and actual gear compatibility. Mark timeline/provider recovery separately from sprite raster; no permissive shader approximation added.
 
 **Why no live patch yet:** there is presently no admitted global Marvel profile with these actual owner providers attached, no closed slice/atlas transport preserving indexed/rotation semantics, and no exact admitted draw rank mapping for independent hidden-owner overlay/rope effects. Persist narrowly verified geometry and death policy source in the private evidence tree, then wire these exact callsites only when the named callbacks/live state exist. The next patch does not need a second scene, draw pass family, platform-specific command backend or test harness.
+
+### Opt-in base attack animation
+
+The [resolved attack playback leaf](marvel_attack_native_anim.h) uses the actual
+cache lease and verified physical animation row. The managed base Play
+compares the old and new **resolved IDs**, not the two input strings. A
+proven lookup miss can replay the current row; a stale or unverified binding
+cannot. Loop-round duration requires separately verified authored frame
+timing for that same row; the authored seconds case never queries it.
+This is isolated from the Team Special overlay's different restart rule.
+
+Use only after genuine virtual attack animation/flip selection on the
+native owner's stable live animator. The leaf delegates native frame events
+and does not establish managed event-gate or callback parity. No hooks are
+enabled and no compilation or runtime testing was performed.
