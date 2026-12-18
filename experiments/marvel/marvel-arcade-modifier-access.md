@@ -28,3 +28,7 @@ Enemy movement query, not by modifying stored speeds or cooldowns.
 [SameCharacterPicks](marvel-arcade-same-character-picks.md) is a
 cross-player duplicate exception at the actual three select phases,
 not a shortcut around owned selection, lock or entitlement checks.
+
+[HardFocus and Concentration](marvel-arcade-energy-regen.md) use the
+actual retained hero timer, effective energy setter, and existing ammo
+continuation. No second timer or change to TMNT Ninja Power.
