@@ -1,0 +1,103 @@
+"""Exercise the C overlap filter with locally recovered authored boxes.
+
+Args: private combat_fixture.json, compiled shared combat_overlap library.
+Positions, activity and mask values are controlled test inputs, not a
+recording of an actual match. No animation ticking or damage is simulated.
+"""
+import argparse
+import ctypes as C
+import json
+import sys
+from pathlib import Path
+
+
+class Box(C.Structure):
+    _fields_ = [
+        ("x", C.c_int32), ("y", C.c_int32), ("width", C.c_int32),
+        ("height", C.c_int32), ("world_y", C.c_float),
+        ("depth_min", C.c_float), ("depth_max", C.c_float),
+        ("mask", C.c_uint32), ("actor", C.c_uint32), ("active", C.c_bool),
+    ]
+
+
+def project(rect, depth, actor, x=0, y=0, z=0, facing_left=False):
+    # Controlled fixture has scale 1, origin zero and no rotation.
+    rx, ry, w, h = rect
+    if facing_left:
+        rx = -w - rx
+    if w <= 0 or h <= 0:
+        raise ValueError("nonpositive fixture box")
+    return Box(int(x) + rx, int(y - z) + ry, w, h, y,
+               y + depth[0], y + depth[1], 1, actor, True)
+
+
+def run(fixture, library):
+    if fixture.stat().st_size > 1024 * 1024:
+        raise ValueError("oversize combat fixture")
+    data = json.loads(fixture.read_text())
+    spider, bug = data["spider"], data["bug"]
+    attack = spider["attack"]
+    frames = spider["animations"][attack["normal"]["start"]]["frames"]
+    live_frames = [i for i, f in enumerate(frames) if f["attack_boxes"]]
+    if live_frames != [2]:
+        raise ValueError("reference attack fixture shape did not match")
+    (attack_rect, _) = frames[live_frames[0]]["attack_boxes"][0]
+    (hurt_rect, _) = bug["animations"]["Idle"]["frames"][0]["hurt_boxes"][0]
+    # This enemy's vulnerability and its melee record were independently
+    # checked to have matching depth in this fixture. No live mask inferred.
+    victim_depth = bug["attack"]["depth"]
+    atk_depth = attack["depth"]
+    c = C.CDLL(str(library.resolve())).marvel_combat_overlap
+    c.argtypes = (Box, Box, C.c_bool)
+    c.restype = C.c_bool
+    checks = 0
+
+    def check(label, a, b, expected):
+        nonlocal checks
+        got = c(a, b, True)
+        if got != expected:
+            raise ValueError(f"{label}: expected {expected}, got {got}")
+        checks += 1
+
+    for left in (False, True):
+        a = project(attack_rect, atk_depth, 1, facing_left=left)
+        hx, _, hw, _ = hurt_rect
+        edge = a.x - hx - hw if left else a.x + a.width - hx
+        inside = edge + (1 if left else -1)
+        check("one pixel of X overlap", a, project(hurt_rect, victim_depth, 2, x=inside), True)
+        check("X edge touch", a, project(hurt_rect, victim_depth, 2, x=edge), False)
+
+        y_edge = atk_depth[1] - victim_depth[0]
+        check("one unit of lane overlap", a,
+              project(hurt_rect, victim_depth, 2, x=inside, y=y_edge - 1), True)
+        check("lane edge touch", a,
+              project(hurt_rect, victim_depth, 2, x=inside, y=y_edge), False)
+
+        # Test authoring across the full clip at this fixed placement.
+        b = project(hurt_rect, victim_depth, 2, x=inside)
+        for i, frame in enumerate(frames):
+            candidates = [project(rect, atk_depth, 1, facing_left=left)
+                          for rect, _ in frame["attack_boxes"]]
+            got = any(c(candidate, b, True) for candidate in candidates)
+            expected = i == live_frames[0]
+            if got != expected:
+                raise ValueError(f"frame {i}: expected {expected}, got {got}")
+            checks += 1
+    print(f"PASS: {checks} authored-box comparisons at fixed placements.")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("fixture", type=Path)
+    p.add_argument("library", type=Path)
+    args = p.parse_args()
+    try:
+        run(args.fixture, args.library)
+    except (OSError, TypeError, ValueError, KeyError, IndexError) as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
