@@ -45,6 +45,8 @@ build_test combat_overlap MARVEL_COMBAT_OVERLAP_TEST
 build_test animation_step MARVEL_ANIMATION_STEP_TEST
 build_test single_hit MARVEL_SINGLE_HIT_TEST
 build_test team_swap MARVEL_TEAM_SWAP_TEST
+build_test ground_walk MARVEL_GROUND_WALK_TEST
+build_test enemy_combat_gate MARVEL_ENEMY_COMBAT_GATE_TEST
 
 if [ -z "$archive" ]; then
     printf '%s\n' 'Synthetic checks passed. Owned-data checks not requested.'
@@ -56,6 +58,10 @@ build_shared combat_overlap
 build_shared animation_step
 build_shared single_hit
 build_shared team_swap
+build_shared ground_walk
+build_shared first_encounter_core
+build_shared controlled_enemy_attack
+build_shared enemy_combat_gate
 python3 replay_new_york.py "$archive" "$work/libwave_rules.so"
 expect_failure 'FAIL:' python3 replay_new_york.py "$work/missing.7z" "$work/libwave_rules.so"
 expect_failure 'C returned' python3 replay_new_york.py "$archive" "$work/libwave_rules.so" --inject-mismatch
@@ -86,4 +92,13 @@ python3 first_encounter_trace.py "$archive" "$work/combat.json" "$work" > "$work
 expect_failure 'FAIL:' python3 first_encounter_trace.py "$archive" "$work/missing.json" "$work"
 expect_failure 'single authored strike box' python3 first_encounter_trace.py "$archive" "$work/altered.json" "$work"
 printf '%s\n' 'Combined hit/duplicate-suppression/swap trace passed.'
+python3 replay_ground_walk.py "$archive" "$work/combat.json" "$work/libground_walk.so"
+python3 replay_native_encounter.py "$archive" "$work/combat.json" "$work/libfirst_encounter_core.so" --walk
+expect_failure 'FAIL:' python3 replay_native_encounter.py "$archive" "$work/missing.json" "$work/libfirst_encounter_core.so"
+expect_failure 'expected one neutral hit' python3 replay_native_encounter.py "$archive" "$work/combat.json" "$work/libfirst_encounter_core.so" --walk --inject-mismatch
+python3 replay_enemy_attack.py "$work/combat.json" "$work/libanimation_step.so" "$work/libcombat_overlap.so"
+python3 replay_controlled_enemy.py "$work/combat.json" "$work/libcontrolled_enemy_attack.so"
+expect_failure 'expected one 10-damage' python3 replay_controlled_enemy.py "$work/combat.json" "$work/libcontrolled_enemy_attack.so" --inject-mismatch
+python3 replay_hurt_clock.py "$archive" "$work/libenemy_combat_gate.so"
+expect_failure 'authored reference' python3 replay_hurt_clock.py "$archive" "$work/libenemy_combat_gate.so" --inject-mismatch
 printf '%s\n' 'Owned-data checks and negative controls passed.'
