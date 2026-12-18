@@ -69,3 +69,9 @@ keeps exact stage/room identity through focus loss and switches before focus
 gain, without reinitializing Challenge state. The Team Special overlay now
 requires live pack provenance and verified clip ordinals, not a first-match
 runtime name lookup. These are source seams, not enabled features.
+
+The optional [Story ownership hook](marvel-native-story-owner-integration.md)
+marks where the existing outer Story loop can borrow a verified persistent
+roster without tying it to one stage. It does not create the roster or
+establish parity for TMNT's stage-number, secrets, or world-map policies.
+No stock Story source is changed on this branch.

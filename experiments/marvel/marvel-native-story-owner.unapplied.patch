@@ -1,0 +1,91 @@
+diff --git a/source/story.h b/source/story.h
+--- a/source/story.h
++++ b/source/story.h
+@@ -2,9 +2,28 @@
+ #pragma once
+ #include <citro2d.h>
+ #include <stdbool.h>
++#include <stdint.h>
+ 
+ #include "frontend.h"
++#include "viewers.h"
+ 
+ // A story game with the character select's pick (a new story: the story intro and the first stage first; else the
+ // world map) until it goes back to the main menu (true) or the app closes (false)
+ bool storyRun(C3D_RenderTarget* top, FrontendChoice* choice);
++
++
++// Opt-in native Story scope for an existing product participant owner.
++// Retain/release only this Story borrow; do not join/unregister players,
++// clear live HealthStat handles, allocate hero bodies or write a save here.
++typedef struct {
++	void* context;
++	bool (*retain_existing)(void* context, uint64_t* roster_borrow);
++	void (*release_existing)(void* context, uint64_t roster_borrow);
++	bool (*run_stage)(void* context, uint64_t roster_borrow, C3D_RenderTarget* top,
++	                  const FrontendChoice* choice, GameStory* result);
++} StoryRetainedOwnerOps;
++
++// False means the opt-in owner/stage adapter failed, separate from a normal
++// Story exit. On success, toMenu has the same meaning as storyRun's return.
++bool storyRunWithRetainedOwner(C3D_RenderTarget* top, FrontendChoice* choice,
++                               const StoryRetainedOwnerOps* owner, bool* toMenu);
+diff --git a/source/story.c b/source/story.c
+--- a/source/story.c
++++ b/source/story.c
+@@ -10,7 +10,8 @@
+ #include "viewers.h"
+ #include "worldmap.h"
+ 
+-bool storyRun(C3D_RenderTarget* top, FrontendChoice* choice)
++static bool storyRunLoop(C3D_RenderTarget* top, FrontendChoice* choice,
++                         const StoryRetainedOwnerOps* owner, uint64_t rosterBorrow, bool* ownerOk)
+ {
+ 	SaveGame* save = saveGet();
+ 	int stage = 1, justCompleted = 0;
+@@ -42,7 +43,16 @@
+ 		snprintf(name, sizeof(name), "Stage%02d", stage);
+ 		GameStory gs = { .stage = stage, .intro = intro, .secrets = worldMapStageSecrets(name) };
+ 		intro = false;
+-		gameRun(top, choice->animProject, choice->palette, choice->difficulty, &gs);
++		if (owner) {
++			gs.ended = -1; // require a real stage outcome from the opt-in owner
++			if (!owner->run_stage(owner->context, rosterBorrow, top, choice, &gs) ||
++			    gs.ended < STORY_END_COMPLETED || gs.ended > STORY_END_QUIT) {
++				*ownerOk = false;
++				return false;
++			}
++		} else {
++			gameRun(top, choice->animProject, choice->palette, choice->difficulty, &gs);
++		}
+ 		switch (gs.ended) {
+ 		case STORY_END_COMPLETED: // (GameInfo.HasJustCompletedCurrentLevel: the map reveals what a first completion unlocks)
+ 			justCompleted = stage;
+@@ -70,3 +80,27 @@
+ 		}
+ 	}
+ }
++
++
++bool storyRun(C3D_RenderTarget* top, FrontendChoice* choice)
++{
++	return storyRunLoop(top, choice, NULL, 0, NULL);
++}
++
++bool storyRunWithRetainedOwner(C3D_RenderTarget* top, FrontendChoice* choice,
++                               const StoryRetainedOwnerOps* owner, bool* toMenu)
++{
++	if (!owner || !owner->retain_existing || !owner->release_existing || !owner->run_stage || !toMenu)
++		return false;
++	uint64_t rosterBorrow = 0;
++	if (!owner->retain_existing(owner->context, &rosterBorrow) || !rosterBorrow)
++		return false;
++
++	bool ownerOk = true;
++	const bool result = storyRunLoop(top, choice, owner, rosterBorrow, &ownerOk);
++	owner->release_existing(owner->context, rosterBorrow);
++	if (!ownerOk)
++		return false;
++	*toMenu = result;
++	return true;
++}
