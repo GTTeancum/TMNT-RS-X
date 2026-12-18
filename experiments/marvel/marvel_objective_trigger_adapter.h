@@ -30,7 +30,9 @@ typedef struct MarvelObjectiveTriggerOps {
     bool (*complete)(void *,Scene *,Challenge *,const MarvelExtObjective *);
 } MarvelObjectiveTriggerOps;
 
-/* Exactly DroneDetect and BreakableSpawnerSpawn. Owner supplies real,
+/* DroneDetect and BreakableSpawnerSpawn, plus the mission-result edge for
+ * AvoidAttack. Ordinary AvoidAttack hits remain with the identity receiver.
+ * Owner supplies the real,
  * already-selected authored row and source publisher semantics in order.
  * Neither actor's state, scene progression nor an event listener lives here. */
 MarvelObjectiveEventResult marvel_objective_dispatch_trigger(Scene *,Challenge *,

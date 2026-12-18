@@ -37,10 +37,12 @@ MarvelObjectiveEventResult marvel_objective_dispatch_trigger(Scene *s,Challenge 
 {
     if(!s||!c||!c->data||!q||!o||!o->set_remaining||!o->complete||!ev)
         return MARVEL_OBJECTIVE_EVENT_INVALID;
-    if(q->kind!=MARVEL_EXT_OBJECTIVE_BREAKABLE_SPAWNER&&q->kind!=MARVEL_EXT_OBJECTIVE_DRONE_DETECT)
+    const bool avoid_attack=q->kind==MARVEL_EXT_OBJECTIVE_AVOID_ATTACK;
+    if(q->kind!=MARVEL_EXT_OBJECTIVE_BREAKABLE_SPAWNER&&q->kind!=MARVEL_EXT_OBJECTIVE_DRONE_DETECT&&
+       !(avoid_attack&&ev->kind==MARVEL_OBJECTIVE_REAL_LEVEL_RESULT))
         return MARVEL_OBJECTIVE_EVENT_UNSUPPORTED;
     if(!s->story||c->completed||c->failed) return MARVEL_OBJECTIVE_EVENT_IGNORED;
-    /* Both inherit ChallengeInfo's mission-clear completion. No synthesized
+    /* All three fail-on-zero kinds inherit ChallengeInfo's mission-clear completion. No synthesized
      * completion from wave release, room exit, or an absent result flag. */
     if(ev->kind==MARVEL_OBJECTIVE_REAL_LEVEL_RESULT) {
         if(!ev->has_mission_clear) return MARVEL_OBJECTIVE_EVENT_INVALID;
