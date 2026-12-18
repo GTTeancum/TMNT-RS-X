@@ -26,3 +26,14 @@ existing flight buffer, flips its flag, and calls Setup; this module does
 not claim to implement the input/activation chooser. No compatibility
 fallback for a missing floor/state, unsupported non-3D path or unknown
 authored configuration. No build/test/render.
+
+The small player bridge maps the four source moments instead of creating a
+new flight FSM: Actor Tick allows an already-flying capable hero to
+consume the real flight buffer and switch off; Jump descent can switch on
+when the actual effective jump button is held and the hero supports flight;
+remaining Jump and Fall quick-enable paths use the native `ShouldJump`
+operation before checking the authored capability and virtual quick-toggle
+gate. Jump returns on toggle; Fall switches the existing FSM to Idle after
+toggle. This must be inserted at the actual already-admitted call sites
+after upstream jump/fall/double-jump/ground checks; it is not a new input
+poll. Per-hero properties and true native buffer clocks are retained.

@@ -53,3 +53,54 @@ bool marvel_flight_update_speeds(Character *c,bool can_fly,bool flying,const Mar
     c->accel=(Vec3){drag,drag,s->fly_z_accel};
     return true;
 }
+
+
+MarvelPlayerFlightResult marvel_flight_player_policy(Character *c,const MarvelFlightSettings *s,
+                                                      const MarvelPlayerFlightOps *o,MarvelPlayerFlightSite site)
+{
+    if(!c||!o||!o->read_flight||!o->read_character_flying) return MARVEL_FLIGHT_UNSUPPORTED;
+    bool fly,has_info,author_fly,want;
+    switch(site){
+    case MARVEL_FLIGHT_OWNER_TICK_EXIT:
+        if(!o->read_character_flying(o->player,&has_info,&author_fly)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(!has_info||!author_fly) return MARVEL_FLIGHT_CONTINUE;
+        if(!o->read_flight(o->player,&fly)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(!fly) return MARVEL_FLIGHT_CONTINUE;
+        if(!o->consume_flight_buffer_if_active||
+           !o->consume_flight_buffer_if_active(o->player,&want)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(!want) return MARVEL_FLIGHT_CONTINUE;
+        break;
+    case MARVEL_FLIGHT_JUMP_APEX_OR_FALL:
+        if(!isfinite(c->speed.z)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(c->speed.z>=0.f) return MARVEL_FLIGHT_CONTINUE;
+        if(!o->read_effective_jump_hold||
+           !o->read_effective_jump_hold(o->player,&want)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(!want) return MARVEL_FLIGHT_DESCENT_CONTINUES;
+        if(!o->read_character_flying(o->player,&has_info,&author_fly)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(!has_info||!author_fly) return MARVEL_FLIGHT_DESCENT_CONTINUES;
+        if(!o->read_flight(o->player,&fly)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(fly) return MARVEL_FLIGHT_DESCENT_CONTINUES;
+        break;
+    case MARVEL_FLIGHT_JUMP_QUICK:
+    case MARVEL_FLIGHT_FALL_QUICK:
+        if(!o->read_flight(o->player,&fly)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(fly) return MARVEL_FLIGHT_CONTINUE;
+        if(!o->should_jump||!o->should_jump(o->player,&want)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(!want) return MARVEL_FLIGHT_CONTINUE;
+        if(!o->read_character_flying(o->player,&has_info,&author_fly)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(!has_info) return MARVEL_FLIGHT_CONTINUE;
+        if(!o->can_quick_toggle||!o->can_quick_toggle(o->player,&want)) return MARVEL_FLIGHT_UNSUPPORTED;
+        if(!want) return MARVEL_FLIGHT_CONTINUE;
+        if(!o->read_character_flying(o->player,&has_info,&author_fly)||!has_info)
+            return MARVEL_FLIGHT_UNSUPPORTED;
+        if(!author_fly) return MARVEL_FLIGHT_CONTINUE;
+        break;
+    default: return MARVEL_FLIGHT_UNSUPPORTED;
+    }
+    if(!o->clear_flight_buffer||!o->write_flight||!o->clear_flight_buffer(o->player)||
+       !o->write_flight(o->player,!fly)||!marvel_flight_setup_speeds(c,true,!fly,s))
+        return MARVEL_FLIGHT_UNSUPPORTED;
+    if(site==MARVEL_FLIGHT_FALL_QUICK&&(!o->enter_idle||!o->enter_idle(o->player)))
+        return MARVEL_FLIGHT_UNSUPPORTED;
+    return MARVEL_FLIGHT_TOGGLED;
+}
