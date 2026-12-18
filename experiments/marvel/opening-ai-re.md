@@ -80,3 +80,40 @@ remaining mask still consumes a draw (swapped inclusive bounds −1..0)
 and also defaults to medium. The unwired, uncompiled bounded C source
 preserves that behavior rather than correcting it. Physical slot claims,
 blocked-state lifetime, and release ordering are distinct follow-up RE.
+
+## Jump attack is not an extra generic hop
+
+The third choice points to the actual JumpAttack FSM and its own attack
+record: 10 base damage, near-horizontal knockdown, authored start/loop/
+recovery clips, and a vertical displacement setting of 390. The state
+clears Flying and invokes base attack on Enter. Tick advances the start
+clip to the loop only on animator completion, and only a descending
+real Z velocity advances an already-looping attack to the fall clip.
+It then independently checks live phase, IsOnGround and nonpositive
+actual vertical speed, optionally plays Land, and changes to EnemyState
+Idle (7), not the unrelated spawn-sequence Land state. This may follow
+the animation change in the same callback. It never substitutes a fixed
+landing timer or phase duration. The C dispatch requires the original
+base-attack and animator callbacks and remains unwired/uncompiled.
+
+The shared BaseStateAttack calls target refresh, then faces the *live*
+target when authored, starts the current attack with source flags, and
+marks interrupted until its normal update reports completion. If the
+FSM already changed, the old Tick does not run attack update. Exit marks
+a stop as continuing while next attack/delay/hop is active, so the enemy
+stop path cannot apply the ordinary cooldown and discard its combo step
+or release the token as if the attack had ended. Source-only
+`bug_base_attack` holds that callback order; actual motion/attack effects
+still need their own faithful native callbacks.
+
+The ordinary three-strike combo continues only with its real required
+combat slot. The next authored step is examined after incrementing the
+step in the original caller. A projected distance squared at most 36
+to the slot permits the next step without the further depth/X branch.
+Farther away requires the next strike's signed Y depth and X between the
+target and slot, or the source's inflated X range with the authored
+KeepCurrentSpeedIfFromCombo flag. Both actual follow-up attack records
+set that flag. The lunge branch writes the shared acceleration setting
+to 120, replaces X speed using facing and keeps Y/Z speed, retains
+gravity, and zeros only X/Y max speed. The standalone C returns these
+commands; it is not the attack execution or actor collision.
