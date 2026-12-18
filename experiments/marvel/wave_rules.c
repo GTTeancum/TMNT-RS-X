@@ -61,6 +61,61 @@ size_t marvel_find_wave(const MarvelWaveRule *rules, size_t count,
     return count;
 }
 
+/* The serialized row has no Disabled bit. Rebuild that transient state
+ * on authority; non-authority keeps the state supplied by its caller. */
+void marvel_reset_wave_rules(MarvelWaveRule *rules, size_t count,
+                             enum MarvelWaveTier tier, bool authority)
+{
+    if (!authority)
+        return;
+    for (size_t i = 0; i < count; ++i) {
+        rules[i].disabled = rules[i].start_active &&
+                            !(rules[i].available_tiers & (uint32_t)tier);
+    }
+}
+
+enum MarvelWaveKind {
+    MARVEL_WAVE_NONE,
+    MARVEL_WAVE_INTRO,
+    MARVEL_WAVE_NORMAL
+};
+
+typedef struct MarvelWaveCursor {
+    size_t next_normal; /* Zero before any normal wave has been selected. */
+    bool has_intro;     /* Separate scene object, never inferred from names. */
+    bool intro_played;
+} MarvelWaveCursor;
+
+/* Resolve one start attempt. The optional intro does not consume a
+ * normal record. Use MARVEL_WAVE_NONE to dispatch Done outside this module. */
+enum MarvelWaveKind marvel_start_wave(MarvelWaveCursor *cursor,
+        const MarvelWaveRule *rules, size_t count, enum MarvelWaveTier tier,
+        size_t *normal_index)
+{
+    *normal_index = count;
+    if (cursor->has_intro && !cursor->intro_played)
+        return MARVEL_WAVE_INTRO;
+    size_t i = marvel_find_wave(rules, count, cursor->next_normal, tier);
+    if (i == count) {
+        cursor->next_normal = count;
+        return MARVEL_WAVE_NONE;
+    }
+    cursor->next_normal = i + 1;
+    *normal_index = i;
+    return MARVEL_WAVE_NORMAL;
+}
+
+/* Dispatch one completion. Rendering, member cleanup, network state and
+ * the decision of when to complete remain with the scene caller. */
+enum MarvelWaveKind marvel_complete_wave(MarvelWaveCursor *cursor,
+        enum MarvelWaveKind completed, const MarvelWaveRule *rules,
+        size_t count, enum MarvelWaveTier tier, size_t *normal_index)
+{
+    if (completed == MARVEL_WAVE_INTRO)
+        cursor->intro_played = true;
+    return marvel_start_wave(cursor, rules, count, tier, normal_index);
+}
+
 #ifdef MARVEL_WAVE_RULES_TEST
 #include <stdio.h>
 #include <stdlib.h>
@@ -119,6 +174,39 @@ int main(void)
     CHECK(marvel_find_wave(timeline, 5, 5, MARVEL_WAVE_FULL) == 5);
     CHECK(marvel_find_wave(timeline, 5, SIZE_MAX, MARVEL_WAVE_FULL) == 5);
     CHECK(marvel_find_wave(NULL, 0, 0, MARVEL_WAVE_FULL) == 0);
+    MarvelWaveRule reset[] = {
+        {1, true, false}, {2, true, true}, {2, false, true},
+        {1, false, true}
+    };
+    marvel_reset_wave_rules(reset, 4, MARVEL_WAVE_PAIR, false);
+    CHECK(!reset[0].disabled && reset[1].disabled && reset[2].disabled && reset[3].disabled);
+    marvel_reset_wave_rules(reset, 4, MARVEL_WAVE_PAIR, true);
+    CHECK(reset[0].disabled && !reset[1].disabled && !reset[2].disabled && !reset[3].disabled);
+    CHECK(marvel_find_wave(reset, 4, 0, MARVEL_WAVE_PAIR) == 1);
+    marvel_reset_wave_rules(reset, 4, MARVEL_WAVE_SOLO, true);
+    CHECK(!reset[0].disabled && reset[1].disabled && !reset[2].disabled && !reset[3].disabled);
+
+    size_t row;
+    MarvelWaveCursor separate_intro = {0, true, false};
+    CHECK(marvel_start_wave(&separate_intro, timeline, 5, MARVEL_WAVE_PAIR, &row) == MARVEL_WAVE_INTRO);
+    CHECK(row == 5 && separate_intro.next_normal == 0);
+    CHECK(marvel_complete_wave(&separate_intro, MARVEL_WAVE_INTRO, timeline, 5,
+                               MARVEL_WAVE_PAIR, &row) == MARVEL_WAVE_NORMAL);
+    CHECK(separate_intro.intro_played && row == 1);
+    CHECK(marvel_complete_wave(&separate_intro, MARVEL_WAVE_NORMAL, timeline, 5,
+                               MARVEL_WAVE_PAIR, &row) == MARVEL_WAVE_NORMAL && row == 2);
+    CHECK(marvel_complete_wave(&separate_intro, MARVEL_WAVE_NORMAL, timeline, 5,
+                               MARVEL_WAVE_PAIR, &row) == MARVEL_WAVE_NORMAL && row == 4);
+    CHECK(marvel_complete_wave(&separate_intro, MARVEL_WAVE_NORMAL, timeline, 5,
+                               MARVEL_WAVE_PAIR, &row) == MARVEL_WAVE_NONE && row == 5);
+    MarvelWaveCursor ordinary = {0, false, false};
+    CHECK(marvel_start_wave(&ordinary, timeline, 5, MARVEL_WAVE_SOLO, &row) == MARVEL_WAVE_NORMAL);
+    CHECK(row == 2 && !ordinary.intro_played);
+    MarvelWaveCursor intro_only = {0, true, false};
+    CHECK(marvel_start_wave(&intro_only, NULL, 0, MARVEL_WAVE_SOLO, &row) == MARVEL_WAVE_INTRO);
+    CHECK(marvel_complete_wave(&intro_only, MARVEL_WAVE_INTRO, NULL, 0,
+                               MARVEL_WAVE_SOLO, &row) == MARVEL_WAVE_NONE);
+
     printf("%u Marvel wave checks passed\n", checks);
     return EXIT_SUCCESS;
 }
