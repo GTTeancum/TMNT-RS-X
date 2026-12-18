@@ -188,7 +188,7 @@ The ordinary virtual wrapper in `stock_hurt_virtual` keeps the stock extended-da
 
 The original effect pool placement and Light emitter draw-order seams are `opening_neutral_hitfx.h` and `opening_light_emitter_rng.h`. Accepted ordinary neutral melee chooses two inclusive integer samples from the real overlap, attaches the emitter to its hit-effect system rather than the victim, and uses the current pooled world position. Six authored entries use one due attempt per Tick in source order, preserving debt, consuming an interval draw even after rejection or terminal attempt. The shared raw Mersenne-Twister counts for this specific Light project are 11 words for the single central success, 2 for failed accent chance, 12 for an accent's first success, and 39 for its later successes (zero XY scatter takes all ten sphere attempts after an offset exists). Those counts are source-derived and exclude initial placement. The prepared-particle callback must use already-sampled fields without redrawing them. Particle pool lifetime/animation/backend and gameplay consumption are not wired by these headers. No captures or runtime proof.
 
-`stock_attack_outcome` translates the ordinary local-opponent instigator side after CollisionManager synchronously calls victim ApplyAttack then attacker OnAttackOutcome. Engine DidDamage is result enum 0, **not** positive HP loss; result 2 knockdown is not implicitly accepted by float damage. Character emits extended HitFX before its result gate, then for original result kinds 0/4/5 and a real victim marks current attack damage HasHit, optionally stops only X speed/cap, applies a positive authored Z impulse, then scales XY speed/caps from that live attack. Player's override refreshes its combat timer unless result 1; actual Enemy/range decides swap target; air impact-list and aerial Z stop use distinct source predicates. Enemy's override may stagger on results 5/6 independently of the base gate. Airborne GrabAntic, ally interactions and grab result 8 are outside this ordinary route. The code neither predicts a hit outcome from HP nor fabricates a rendering/physics service.
+`stock_attack_outcome` translates the ordinary local-opponent instigator side after CollisionManager synchronously calls victim ApplyAttack then attacker OnAttackOutcome. Engine base DidDamage is result 0; the actual Game AttackResultEx virtual adds result 2 (knockdown) and 3 (armored), **not** positive HP loss. Character emits extended HitFX before its result gate, then for DidDamage or result 4/5 and a real victim marks current attack damage HasHit, optionally stops only X speed/cap, applies a positive authored Z impulse, then scales XY speed/caps from that live attack. Player's override refreshes its combat timer unless result 1; actual Enemy/range decides swap target; air impact-list and aerial Z stop use distinct source predicates. Enemy's override may stagger on results 5/6 independently of the base gate. Airborne GrabAntic, ally interactions and grab result 8 are outside this ordinary route. The code neither predicts a hit outcome from HP nor fabricates a rendering/physics service.
 
 The same seam's local VictimDispatch sets PendingHitReceivedResult, measures both HP losses before ProcessAttackResult, and then sends global message 33 with the *post*-reaction HP/dead/position/flip and pre-reaction losses. Connected non-authority result rewriting and relay 54 are outside the local path. Player's actual IsOnGround virtual (including flying) is used for the block recoil rather than inferring it only from body contacts.
 
@@ -288,3 +288,41 @@ Native link source is separate from collision and render offset. RigidBody.TickL
 The optional CPU reference raster now accepts the same authorized queued quads, actual atlas/palette handles and authored target state. It provides a mathematical CPU reference for custom Simple/Indexed paths with viewport/scissor, cutoff before depth/color writes, stock LEQUAL and premultiplied blend. Strict qualification refuses to run without real backend sample-position, interpolation, point tie, shader-float and raster-operation providers; analytic reference output is not an exact stock proof or an Xbox performance claim. No pixels loaded and no render/build/test.
 
 The Story startup join now consumes the real adopted seat/hero choices, resolves the exact authored stage and separate chapter illustration, and opens New York through the active Stage context's native LOAD step. The content parser covers the illustration's actual additional typed animation/fade/music actions. On illustration exit or genuine hold-to-skip, callbacks preserve the original completion and #20 sequence; no hardcoded cutscene duration, guessed hero, or direct in-room menu bypass. Real context manager/input/pool services must still be bound before use.
+
+The normal scene now owns stock `CAPTURE_CACHE`/`TEST_PAIRS` passes, including ordered actual body invalidations, per-tile-mask bucket membership, and Y-before-X pair evaluation on shared native body/motion handles. Terrain, physical camera, pair and linked-child position writes mark the corresponding cached spatial quadrant dirty through the original Position setter semantics rather than using permanently fresh or stale broadphase coordinates. Player, Bug and normal Garbage_002 are not obstructing pair targets merely because their boxes touch; the engine uses directed masks and an authored solid playfield prop is distinct. The topology/body invalidation providers and true host controls remain necessary. No runtime exercises happened.
+
+The concrete ordinary contact adapter now joins the live animation catalog and source depth geometry to the stock cached strike pass. It separates cached source attack rect and original DamageInfo handle from live Get3DAttackBoxDepth (including zero base range after interruption) and from the mandatory re-read of defender boxes on Apply. Its actual filter keeps shield/dodge sentinels and role masks distinct; a dodged contact invokes only native DodgeAttack, whereas normal ApplyAttack feeds the actual outcome to the attacker synchronously. Real per-class state/HP/FX callbacks remain required. The port does not infer a hit or reaction solely from a sprite overlap, and no build or run occurred.
+
+The scene loop calls this contact adapter directly after stock body/cache work. Its attack-cache drain reads the real default or present frame-role masks and explicitly enqueues any actual main body (even disabled) through UpdateAttackCache's own Add route into the next physical invalidation set; it does not substitute the warning/disable-gated InvalidateRigidBody path or immediately re-run physics. Live owner/box/action selectors still come from the real scoped runtime.
+
+Actual actor position publication now has a direct local base-chain C path: GameObject2d dirties only on world vector change and writes InitialPosition until initialized, AnimatedGameObject still updates the animator from the incoming position plus live AnimationOffset (Y minus Z), then Actor2d copies its committed position into the same RigidBody through the real quadrant-dirty setter. This avoids publishing corrected physics to the screen without updating the actor, or adding link/offset motion a second time during draw. Reset also keeps the animation coordinates and real body position consistent; derived virtual owner effects remain explicit.
+
+Scoped owned Xbox resource metadata has a real limit: the original logical target is 480×270, and the solo path's six independent color/depth target pairs total 6,220,800 bytes before padding/reservations. The two full original primary damage-font pages are each 4096×4096 RGBA8, 64 MiB per uncompressed page; loading even one whole consumes the nominal console budget before any other data. The source residency manager stages distinct GPU roles, rejects aliasing while references are live, and waits for verified completion/scanout release before reuse. The original Windows XNB v5 Texture2D metadata decoder validates header and declared mip sizes without reading pixel samples; the separate body walk cannot claim payload validation from a prefix. Font demand needs actual authored glyph-window streaming or a qualified compact storage path, not wholesale upload or fallback art. No hardware allocation/test.
+
+### Native actor lifecycle and authored Intro action bindings
+
+The retail actor list now has explicit append/scene attach and both removal
+paths, with the scene Tick/PostTick/FreezeFrame binding using one retained
+ordered object list rather than the physical cache or GUID map for iteration.
+Scheduled removal checks live MarkForRemove first, then pooled actor
+inactivity and KeepFromPoolRemoval, and handles non-saveable cleanup only at
+the source call that asks for it. Explicit removal finds the first retained
+row by current ID before the native Active/Uninit and name-removal path.
+Actor cleanup preserves base→derived ordering, synchronous virtual
+Disposed, message/scene unlink, and late body invalidation/owner clearing.
+
+The authored illustrated and in-room Intro inner C scheduler is now separate
+from the outer Story/CutscenePlayer state. Live cast resolution uses the
+first exact name in scene list order and actual PlayerInfo for PlayerCast.
+It reads live anchors rather than embedded alternate actor positions; the
+Beetle path is resolved to the real typed CurveObject and evaluated through
+the same FNA curve logic. No camera and actor setter shortcut. Hardware and
+audio service owners remain separate; no XBE or play test.
+
+Receiver hit source wraps the actual cooked rule and current defender HP,
+does not subtract twice, and preserves distinct Player/Bug/Breakable
+dispatch. New damage presentation sources use the actual Paris glyph page
+metadata and signed numeric layout. For the two used fonts, only 24,708
+bytes of tight necessary glyph RGBA are needed, prior to pitch/halo; both
+source pages are independently 64 MiB expanded. This is a metadata-derived
+bounded resource plan, not proof of native texture behavior or memory fit.
