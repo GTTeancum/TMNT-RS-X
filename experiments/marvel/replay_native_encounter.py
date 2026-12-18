@@ -6,6 +6,7 @@ Actions and placement are controlled, not recorded retail input.
 import argparse
 import ctypes as C
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -42,7 +43,7 @@ class Witness(C.Structure):
     ] + [(n, C.c_bool) for n in ("attacking", "duplicate", "swapped")]
 
 
-def run(archive, fixture, native, mismatch=False, with_walk=False):
+def run(archive, fixture, native, mismatch=False, with_walk=False, trace_path=None):
     if not 0 < fixture.stat().st_size <= 1024 * 1024:
         raise ParseError("invalid or oversized private fixture")
     data = json.loads(fixture.read_text())
@@ -78,6 +79,20 @@ def run(archive, fixture, native, mismatch=False, with_walk=False):
     if not f:
         raise ParseError("native scene refused fixture")
     hits, dup, ticks = [], 0, 0
+    samples = []
+    xyz = {"y": 123, "bug_x": target_x, "bug_y": 123}
+    get_x = lib.marvel_first_encounter_actor_x
+    get_x.argtypes = [C.c_void_p]
+    get_x.restype = C.c_float
+
+    def sample(w, event):
+        samples.append(dict(tick=ticks, hero=("spider", "cap")[w.active_hero],
+            hero_x=get_x(f), hero_y=xyz["y"], hero_hp=w.hero_hp,
+            hero_ammo=w.hero_ammo, hero_energy=w.hero_energy,
+            hero_clip=attack["normal"]["start"] if w.attacking else "Idle",
+            hero_frame=w.attack_frame, bug_clip="Hitstun" if w.victim_hp < 100 else "Idle",
+            bug_x=xyz["bug_x"], bug_y=xyz["bug_y"], bug_hp=w.victim_hp, event=event))
+
 
     def run_tick(edge=False, pressed=False, held=False, released=False):
         nonlocal ticks, dup
@@ -88,6 +103,8 @@ def run(archive, fixture, native, mismatch=False, with_walk=False):
         if w.damage:
             hits.append(w.damage)
         dup += w.duplicate
+        if w.damage:
+            sample(w, "hit")
         return w
 
     try:
@@ -105,11 +122,10 @@ def run(archive, fixture, native, mismatch=False, with_walk=False):
             advance = lib.marvel_first_encounter_walk
             advance.argtypes = [C.c_void_p, C.c_int, C.c_float]
             advance.restype = C.c_bool
-            get_x = lib.marvel_first_encounter_actor_x
-            get_x.argtypes = [C.c_void_p]
-            get_x.restype = C.c_float
             if not enable(f, ecfg) or get_x(f) != ecfg.start_x:
                 raise ParseError("native scene rejected authored spawn placement")
+            xyz.update(y=ecfg.start_y, bug_x=ecfg.victim_x, bug_y=ecfg.victim_y)
+            sample(run_tick(), "ready")
             reach = ecfg.victim_x + hurt[0] - boxes[0][0] - boxes[0][2] + 1
             x, v, walk_ticks = float(ecfg.start_x), 0.0, 0
             for direction in (1, 0):
@@ -127,9 +143,13 @@ def run(archive, fixture, native, mismatch=False, with_walk=False):
                     raise ParseError("did not complete walk or braking")
             if not reach <= get_x(f) < ecfg.victim_x:
                 raise ParseError("stopped outside the requested attack range")
+            sample(run_tick(), "walk ended")
             print(f"PASS: walked from authored spawn and braked in range ({walk_ticks} ticks).")
-        if run_tick().active_hero != 0:
+        ready = run_tick()
+        if ready.active_hero != 0:
             raise ParseError("wrong opening hero")
+        if not with_walk:
+            sample(ready, "ready")
         if not run_tick(edge=True).attacking:
             raise ParseError("attack edge failed")
         for _ in range(240):
@@ -146,10 +166,20 @@ def run(archive, fixture, native, mismatch=False, with_walk=False):
         w = run_tick(released=True)
         if w.active_hero != 1 or not w.swapped or (w.hero_hp,w.hero_energy,w.hero_ammo) != (93,0,9):
             raise ParseError("release failed to preserve reserve slot")
+        sample(w, "reserve in control")
         if w.victim_hp != 80 or hits != [20] or dup != 1:
             raise ParseError("handoff changed combat state")
     finally:
         destroy(f)
+    if trace_path is not None:
+        if trace_path.is_symlink() or trace_path.exists():
+            raise ParseError("refusing to overwrite a private trace")
+        out = trace_path.resolve()
+        if any((d / ".git").is_file() or (d / ".git" / "HEAD").is_file()
+               for d in (out.parent, *out.parent.parents)):
+            raise ParseError("trace must remain outside a Git worktree")
+        with os.fdopen(os.open(out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as fp:
+            json.dump(samples, fp, indent=2)
     print(f"PASS: {ticks} ticks through one native fixture, one hit, one repeat suppressed and one swap.")
 
 
@@ -159,9 +189,10 @@ def main():
         p.add_argument(key, type=Path)
     p.add_argument("--inject-mismatch", action="store_true")
     p.add_argument("--walk", action="store_true", help="start from the authored seat spawn")
+    p.add_argument("--trace-private", type=Path, help="output a private checkpoint trace")
     a = p.parse_args()
     try:
-        run(a.archive, a.fixture, a.library, a.inject_mismatch, a.walk)
+        run(a.archive, a.fixture, a.library, a.inject_mismatch, a.walk, a.trace_private)
     except (OSError, ValueError, IndexError, KeyError, TypeError) as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1
