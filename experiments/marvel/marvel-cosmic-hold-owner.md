@@ -37,3 +37,8 @@ uses one small Marvel-specific numeric policy. It requires the actual
 mutable typed hit, effective damage type, real victim/owner and authored
 settings. It neither overwrites raw accumulated damage nor supplies a
 second hit engine.
+
+The [typed setup adapter](marvel-cosmic-hold-setup-separation.md) separates
+the hit's copied admission flag from the live damage type later used by
+the residual. It leaves both native storage and the existing collision
+path unchanged.
