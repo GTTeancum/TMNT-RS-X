@@ -1,0 +1,30 @@
+# Native DamageInfo producers and mutations: typed hit ownership
+
+Static against pinned TMNT main. Runtime `DamageInfo` is a C value with
+borrowed AttackStats and raw owner, not a packed attack row. There is no
+layout change or stack-pointer registry in this proposal.
+
+| Boundary | Actual native owners | Proof policy / first affected inputs |
+|---|---|---|
+| Content ownership | `game.c:4318–4328 loadAttacks` exposes mapped AttackList row storage; scenes borrow it at `scene.c:33–39`. Gameplay/training blob owners free at `game.c:6486,6991`. `combat.c:10–23` only finds rows by name or index. | The separate proven emitted-row lineage + actual registered immutable typed type table must be mounted before use and retired no later than the owning lifetime. Standard reader is not that proof. Do not derive typed identity from the row name, address, enum or dynamic hit ID. |
+| Fresh generation | `combat.c:36–85 damageInfoGenerate` zeroes the hit, sets valid, owner, new attack ID, row, raw/nullable fields, and copies projected damage type. Search of native sources found the substantive initialized hit family using this generator; zero/invalid AttackResult placeholders and existing value copies are not fresh hits. | A narrow direct-reuse seam, but generator has no scene/typed context parameter. The already-resolved typed row and actual setup-time effective type must be supplied where native ownership is known. Use the row from the actual generator call; no `victim.currentAttack` selector, `owner.kind` approximation, or second ID allocation. |
+| Actor persistent generation | `character.c:2250` commits current melee damage; `2810–2815` commits distinct body damage and multihit sentinel; `1985–1986,2007–2008,2087–2089` commit throw/slam/suplex reaction copy and independent newly generated attack. `enemy.c:2753,2813` and Enemy class handlers may initialize/rearm their own slots. `zorax.inl:74–75`/`triceraton.inl:181–182` build separate poke trigger/hit. | Same generator is reusable; binding must travel with chosen slot or explicit live hit argument. Each arm/replacement can select a different authored row. A sibling field is not a substitute. Clear proof when actual hit becomes invalid or is replaced, even if old value bits remain. |
+| Projectile, hazard and recurrent lifetime | `projectile.c:207–236 baseThrow` stores projectile owning character as **raw hit owner**; `p->owner` is separate. Deflection only updates the separate credited `deflector` (`459–470`), not the hit owner. `hazard.c:141–145`, `statichazard.c:349,625`, `tempestra.inl:343–346`, and `player.c:6391,6567,6595,6639,7283` have persistent/secondary hits. | These lifetimes are **not** covered by a cap's stack borrow. For an opt-in product path, each genuine generator/slot must carry its own resource-valid binding first; credit/deflector doesn't rebind raw owner or effective type. No implementation for isolated TMNT specials proposed. |
+| Fresh-vs-copy at hit dispatch | Explosion/direct helpers `character.c:653–654,809–810` branch per victim: reuse incoming damage by value when supplied; otherwise generate a fresh hit from the passed attack and instigator. Ordinary boxed/direct `1382,1451` snapshot incoming for result, separate `1314` local Hurt copy. | Preserve the selected branch's provenance; copied external hits must not re-resolve from `attack` or regenerate ID. Fresh branch binds actual generator result. Synchronous local cap copies may pass a direct borrowed proof, but result/pending copies and recurring/reaction copies can outlive it and cannot borrow stack. |
+| Identity reset, refresh and invalidation | `combat.c:88–95`: reset clears hasHit; refresh conditionally changes only attackId. Projectile arming/death can set ID=0 and rearm existing hit (`230–236,646–653,694–695`). Body/hazard use native multihit sentinel. Actor stop/reset/retire may mark valid=false (`character.c:2324–2326,3032–3036,3071`). | Same live type/row through verified bookkeeping unless actual generation/type replacement occurs. Never key typed lineage on hit ID or transfer a prior slot's proof to a new generation. Zero-ID inactive and invalid remain distinct. |
+| Raw/override/property mutation | Native ArmorNoKO raw-only branch (`character.c:1317–1323`), player damage scalars (`player.c:660,2442,4268,4277,7594,7620`), SuperShredder's local zero copy (`enemy.c:3522–3528`), recurring immediate flag edit (`player.c:7283–7284`). | These do not establish a new typed type. Preserve actual source row/current type identity; read the **actual** current hit's scalars including nullable presence, and use real current flags downstream. Concrete TMNT mutations are examples of why not to cache numeric facts; no claim they belong in Marvel. |
+| Effective type mutation | Native April directly replaces the projected live hit type (`player.c:4731–4735`) with row unchanged. Managed ordinary source hit type may be replaced by actual actor logic (notably BetaRayBill, BlackPanther, Storm); Cosmic Hold residual clones DamageType separately before editing it. | At genuine type setters the actual live typed binding must be updated from the real resulting type/ref, or route disabled. A native projected enum or unchanged source row cannot recover it. Same-provenance shallow native copies are no license to inherit type across a true typed change. Hold residual needs its own lifecycle, not generic cap proof. |
+
+## Smallest enabled scope
+
+The first viable path remains ordinary verified source generation →
+registered direct/boxed owner dispatch → one synchronous base raw/nullable
+cap clone and virtual Hurt, joined with exact lineage from the live source
+producer. Leave stored status/secondary owner paths unenabled until they
+have authentic bindings. Register stable authored data at its actual
+content owner; carry per-operation or real owner provenance explicitly,
+not global mutable scratch. This map changes no native files and makes
+no assertion that all actor subclasses, hit producers, or result consumers
+now participate in a Marvel runtime.
+
+No build, test, executable generation, layout/ABI changes or push.
