@@ -22,7 +22,7 @@ body and rendering remain unchanged.
 - Native Boomerang flips X and uses a throw-origin crossing. Shield
   steers toward actual target or moving owner with current speed
   magnitude and catches its owner at strict 3D distance below 18.
-  Hammer uses retained initial throw speed and a separate spin/return
+  Hammer uses the magnitude of retained launch maxSpeed and a separate spin/return
   phase, and catches at ground-plane XY distance at most 30. Burst adds
   trail lifetime around the existing Shot phases, not another return
   scheduler. No subtype is interchangeable with the plain Shot or
