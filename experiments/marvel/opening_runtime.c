@@ -33,11 +33,14 @@ typedef struct OpeningFoe {
     OpeningActor actor;
     MarvelWallBug wall;
     MarvelDropIn drop;
+    MarvelLateSpawn late;
+    MarvelLateClip late_clip;
     MarvelBugKo ko;
     struct MarvelBugBlock guard_state;
     float enemy_pick, enemy_cooldown;
     bool active, entered, blocks, has_target, slot_held, ko_grounded, ko_bounced;
-    unsigned identity;
+    bool playfield_restored, seen_first_land;
+    unsigned identity,spawn_landings;
 } OpeningFoe;
 
 struct OpeningRuntime {
@@ -50,8 +53,10 @@ struct OpeningRuntime {
     float edge_buffer, attack_held_time, dialogue_elapsed;
     bool button_was_held, player_spawned, player_has_control, camera_owned,
          camera_permitted, intro_over, audio_ready,
-         dialogue_active, dialogue_started, dialogue_finished;
+         dialogue_active, dialogue_started, dialogue_finished, block_done, camera_released;
     const char *error;
+    OpeningVec3 failed_contact;
+    unsigned failed_actor;
 };
 
 static const float frame_seconds=1.0f/60.0f;
@@ -110,6 +115,11 @@ static bool fail(OpeningRuntime *s,const char *why)
     return false;
 }
 const char *opening_runtime_error(const OpeningRuntime *s){return s?s->error:"no scene";}
+bool opening_runtime_failed_contact(const OpeningRuntime *s,OpeningVec3 *position,unsigned *actor)
+{
+    if (!s || !s->failed_actor || !position || !actor) return false;
+    *position=s->failed_contact;*actor=s->failed_actor;return true;
+}
 
 OpeningRuntime *opening_runtime_create(const OpeningRuntimeConfig *cfg)
 {
@@ -148,6 +158,16 @@ OpeningRuntime *opening_runtime_create(const OpeningRuntimeConfig *cfg)
          cfg->drop_origin[0].x==cfg->drop_origin[1].x ||
          !clip_valid(&cfg->drop_fall) || !clip_valid(&cfg->drop_land)))
         return NULL;
+    if (cfg->continue_until_unlock) {
+        if (!cfg->continue_after_wall || cfg->terrain.cols<64 || !positive(cfg->row12_timeout))
+            return NULL;
+        for (unsigned i=0;i<3;++i) {
+            MarvelLateSpawn validation;
+            if (!finite_point(cfg->late_origin[i]) || !cfg->late_hp[i] ||
+                !marvel_late_spawn_init(&validation,&cfg->late_cfg[i]))
+                return NULL;
+        }
+    }
     if (cfg->enable_reactive_guard &&
         (!clip_valid(&cfg->bug_guard_clip) || !positive(cfg->guard.duration) ||
          !positive(cfg->guard.preventive_period) || !positive(cfg->guard.incoming_chance) ||
@@ -290,11 +310,86 @@ static void dialogue_pass(OpeningRuntime *s,uint32_t *events)
     }
 }
 
+static OpeningVec3 from_late(MarvelLateVec v){return (OpeningVec3){v.x,v.y,v.z};}
+static MarvelLateVec to_late(OpeningVec3 v){return (MarvelLateVec){v.x,v.y,v.z};}
+
+static MarvelLateBody late_sample(const OpeningFoe *b)
+{
+    const OpeningActor *a=&b->actor;
+    return (MarvelLateBody){to_late(a->p),to_late(a->v),true,a->grounded,
+                            b->late_clip,a->art.finished};
+}
+
+static bool apply_late(OpeningRuntime *s,OpeningFoe *b,MarvelLateCommand cmd)
+{
+    OpeningActor *a=&b->actor;
+    if (cmd.events&MARVEL_LATE_PLAYFIELD_OFF)
+        b->playfield_restored=false;
+    if (cmd.write_position)
+        a->p=from_late(cmd.position);
+    if (cmd.write_motion) {
+        a->v=from_late(cmd.velocity);
+        a->accel=from_late(cmd.acceleration);
+        a->cap=from_late(cmd.max_speed);
+    }
+    if (cmd.events&(MARVEL_LATE_DROP|MARVEL_LATE_JUMP))
+        a->grounded=false;
+    if (cmd.events&(MARVEL_LATE_FIRST_TOUCHDOWN|MARVEL_LATE_FINAL_TOUCHDOWN)) {
+        if (!a->grounded || cmd.events&MARVEL_LATE_RESCUE)
+            return fail(s,"late spawn requires actual floor contact");
+        ++b->spawn_landings;
+    }
+    if (cmd.play_clip) {
+        b->late_clip=cmd.clip;
+        const OpeningClip *clip=&s->cfg.bug_idle;
+        switch (cmd.clip) {
+        case MARVEL_LATE_CLIP_UP:clip=&s->cfg.wall_clips[MARVEL_WALL_CLIP_JUMP_UP];break;
+        case MARVEL_LATE_CLIP_APEX:clip=&s->cfg.wall_clips[MARVEL_WALL_CLIP_JUMP_APEX];break;
+        case MARVEL_LATE_CLIP_DOWN:clip=&s->cfg.drop_fall;break;
+        case MARVEL_LATE_CLIP_LAND:clip=&s->cfg.drop_land;break;
+        default:break;
+        }
+        animate(a,clip);
+    }
+    if (cmd.events&MARVEL_LATE_PLAYFIELD_RESTORE) {
+        float z;
+        if (!a->grounded || opening_terrain_floor(&s->cfg.terrain,s->cfg.bug_body,a->p.x,a->p.y,&z)!=OPENING_GROUND_OK ||
+            fabsf(a->p.z-z)>1e-5f)
+            return fail(s,"late spawn restore requires known flat support");
+        b->playfield_restored=true;
+    }
+    return true;
+}
+
+static bool admit_late(OpeningRuntime *s,unsigned index)
+{
+    if (index<3 || index>=OPENING_FOE_LIMIT || s->foe[index].active)
+        return fail(s,"invalid late wave member admission");
+    const unsigned i=index-3;
+    OpeningFoe *b=&s->foe[index];
+    OpeningActor *a=&b->actor;
+    a->p=s->cfg.late_origin[i];
+    a->hp=s->cfg.late_hp[i];
+    a->face_left=s->cfg.late_face_left[i];
+    a->accel.z=s->cfg.late_cfg[i].gravity_z;
+    a->cap.z=s->cfg.late_cfg[i].gravity_max_speed;
+    b->active=b->blocks=true;
+    if (!marvel_late_spawn_init(&b->late,&s->cfg.late_cfg[i]) ||
+        !marvel_bug_ko_init(&b->ko,s->cfg.ko))
+        return fail(s,"late actor settings rejected");
+    if (!apply_late(s,b,marvel_late_spawn_prepare(&b->late)))
+        return false;
+    const MarvelLateCommand launch=marvel_late_spawn_start(&b->late,late_sample(b),!a->face_left);
+    if (!(launch.events&(MARVEL_LATE_DROP|MARVEL_LATE_JUMP)))
+        return fail(s,"authored late event produced no launch");
+    return apply_late(s,b,launch);
+}
+
 /* Runs at the start of the controlled local scene tick. The first block
  * cannot be acquired during takeover. Only its normal row 2 issues #36. */
 static bool camera_wave_pass(OpeningRuntime *s,uint32_t *events)
 {
-    if (!s->intro_over)
+    if (!s->intro_over || s->camera_released)
         return true;
     if (!s->camera_owned) {
         if (!s->camera_permitted) return true;
@@ -350,6 +445,40 @@ static bool camera_wave_pass(OpeningRuntime *s,uint32_t *events)
         *events|=OPENING_ISSUED_SECOND_DROP;
         if (still_alive)
             *events|=OPENING_ADVANCED_ON_TIMEOUT;
+    } else if (s->cfg.continue_until_unlock && s->row==OPENING_ROW_SECOND_DROP &&
+               (wave_blockers(s)==0 || s->row_timer<=0)) {
+        const bool still_alive=wave_blockers(s)!=0;
+        if (!admit_late(s,3))
+            return false;
+        s->row=OPENING_ROW_BOUNCE;
+        s->row_timer=0;
+        *events|=OPENING_ISSUED_BOUNCE;
+        if (still_alive) *events|=OPENING_ADVANCED_ON_TIMEOUT;
+    } else if (s->cfg.continue_until_unlock && s->row==OPENING_ROW_BOUNCE && wave_blockers(s)==0) {
+        if (!admit_late(s,4))
+            return false;
+        s->row=OPENING_ROW_FIRST_HOP;
+        s->row_timer=s->cfg.row12_timeout;
+        *events|=OPENING_ISSUED_FIRST_HOP;
+    } else if (s->cfg.continue_until_unlock && s->row==OPENING_ROW_FIRST_HOP &&
+               (wave_blockers(s)==0 || s->row_timer<=0)) {
+        const bool still_alive=wave_blockers(s)!=0;
+        if (!admit_late(s,5))
+            return false;
+        s->row=OPENING_ROW_FINAL_HOP;
+        s->row_timer=0;
+        *events|=OPENING_ISSUED_FINAL_HOP;
+        if (still_alive) *events|=OPENING_ADVANCED_ON_TIMEOUT;
+    } else if (s->cfg.continue_until_unlock && s->row==OPENING_ROW_FINAL_HOP && wave_blockers(s)==0) {
+        s->row=OPENING_ROW_DONE; /* exhausted wave cursor, not camera release */
+        s->block_done=true;
+        *events|=OPENING_BLOCK_DONE;
+    } else if (s->block_done && s->camera_owned && !s->cfg.camera_never_unlock) {
+        /* Bounded fixture runs the separate camera observation on this
+         * following update. Retail layer ordering can vary. */
+        s->camera_owned=false;
+        s->camera_released=true;
+        *events|=OPENING_CAMERA_RELEASED;
     }
     return true;
 }
@@ -415,6 +544,10 @@ static bool body_step(OpeningRuntime *s,OpeningActor *a,OpeningBody body,bool ca
         a->v.z=0;
         a->grounded=true;
     } else if (a->v.z<=0 && p.z<=0) {
+        s->failed_contact=p;
+        s->failed_actor=a==&s->hero ? 1u : 0u;
+        for (unsigned i=0;i<OPENING_FOE_LIMIT;++i)
+            if (a==&s->foe[i].actor) s->failed_actor=s->foe[i].identity;
         return fail(s,"no verified floor at descending contact");
     }
     a->p=p;
@@ -751,6 +884,15 @@ static enum OpeningPose actor_pose(const OpeningRuntime *s,const OpeningFoe *b)
         }
     }
     if (b->entered) return OPENING_POSE_IDLE;
+    if (b->identity>=5) {
+        switch (b->late_clip) {
+        case MARVEL_LATE_CLIP_UP:return OPENING_POSE_JUMP_UP;
+        case MARVEL_LATE_CLIP_APEX:return OPENING_POSE_JUMP_APEX;
+        case MARVEL_LATE_CLIP_DOWN:return OPENING_POSE_JUMP_DOWN;
+        case MARVEL_LATE_CLIP_LAND:return OPENING_POSE_LAND;
+        default:return OPENING_POSE_IDLE;
+        }
+    }
     if (b->identity!=2) {
         switch (b->drop.phase) {
         case MARVEL_DROP_FALL:return OPENING_POSE_JUMP_DOWN;
@@ -787,6 +929,12 @@ static void advance_spawn(OpeningRuntime *s,OpeningFoe *b,uint32_t *events)
                 *events|=OPENING_COMBAT_ENTERED;
             }
         }
+    } else if (b->identity>=5) {
+        if (!apply_late(s,b,marvel_late_spawn_outer_tick(&b->late,!a->face_left))) return;
+        if (!apply_late(s,b,marvel_late_spawn_nested_tick(&b->late,late_sample(b)))) return;
+        MarvelLateCommand enter=marvel_late_spawn_enter_combat(&b->late,b->active,true,true,b->playfield_restored);
+        if (enter.events&MARVEL_LATE_ENTER_COMBAT)
+            b->entered=true;
     } else {
         enum MarvelDropPhase prior=b->drop.phase;
         b->drop.z=a->p.z;
@@ -861,6 +1009,7 @@ bool opening_runtime_tick(OpeningRuntime *s,OpeningInput in,bool intro_ready,Ope
         if (frozen)
             a->freeze=fmaxf(0,a->freeze-frame_seconds);
         advance_spawn(s,b,&w->transitions);
+        if (s->error) return false;
     }
 
     /* Art/state first, freezable clocks then physics then live hitboxes.
@@ -874,10 +1023,11 @@ bool opening_runtime_tick(OpeningRuntime *s,OpeningInput in,bool intro_ready,Ope
         if (!b->active)
             continue;
         bool wall_air=i==0 && b->wall.phase==MARVEL_WALL_BUG_AIRBORNE;
-        bool drop_air=i>0 && b->drop.phase==MARVEL_DROP_FALL;
-        if (wall_air || drop_air ||
+        bool drop_air=(i==1 || i==2) && b->drop.phase==MARVEL_DROP_FALL;
+        bool late_air=i>=3 && (b->late.phase==MARVEL_LATE_DROP_FALL || b->late.phase==MARVEL_LATE_JUMP_FALL);
+        if (wall_air || drop_air || late_air ||
             (b->entered && b->actor.freeze<=0 && marvel_bug_ko_body_active(&b->ko))) {
-            if (!body_step(s,&b->actor,s->cfg.bug_body,b->entered,wall_air||drop_air))
+            if (!body_step(s,&b->actor,s->cfg.bug_body,b->entered,wall_air||drop_air||late_air))
                 return false;
         }
     }
@@ -892,6 +1042,7 @@ bool opening_runtime_tick(OpeningRuntime *s,OpeningInput in,bool intro_ready,Ope
     w->tick=s->tick;
     w->row=s->row;
     w->camera_block_owned=s->camera_owned && s->camera_permitted;
+    w->camera_released=s->camera_released;
     w->player_has_control=s->player_has_control && s->hero.phase==ACT_IDLE && s->hero.freeze<=0;
     w->bug_is_blocking=first->blocks;
     w->bug_grounded=first->actor.grounded;
@@ -922,11 +1073,12 @@ bool opening_runtime_tick(OpeningRuntime *s,OpeningInput in,bool intro_ready,Ope
         const OpeningFoe *b=&s->foe[i];
         const OpeningActor *a=&b->actor;
         w->foes[i]=(OpeningFoeWitness){
-            .identity=b->identity,.position=a->p,.frame=(unsigned)a->art.frame,
+            .identity=b->identity,.position=a->p,.frame=(unsigned)a->art.frame,.spawn_landings=b->spawn_landings,
             .pose=actor_pose(s,b),.hp=(uint16_t)a->hp,.active=b->active,
             .visible=(b->active || (i==0 && b->wall.phase==MARVEL_WALL_BUG_WAIT_CAMERA)) && b->ko.visible,
             .blocks=b->blocks,.grounded=a->grounded,
-            .entered=b->entered,.ko_down=b->ko_grounded,.face_left=a->face_left
+            .entered=b->entered,.ko_down=b->ko_grounded,.face_left=a->face_left,
+            .playfield_restored=b->playfield_restored
         };
     }
     return true;

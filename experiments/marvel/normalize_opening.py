@@ -17,14 +17,15 @@ from replay_new_york import camera_blocks
 SEQUENCES = b'/SpawnSequences/SpawnSequences.zpbn'
 ATTACKS = b'/Attacks/Attacks.zpbn'
 SETTINGS = b'/Global/GameSettings.zpbn'
+PLAYFIELD = b'/Level/Playfield/Level01/Level01.zpbn'
 BUG_TEMPLATE = b'/Actor2d/Enemy/BugTrooperMelee.zpbn'
 BUG_ANIM = b'/Animations/Enemies/Bug/BugRank01.zpbn'
 PBN_GUID = rb'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 RECORD_LAYOUT = (
-    (3, '#Camblock_Intro_Wave_9', 7, 0.0, 'CS_Passive01_SpidermanTrouble'),
-    (4, '#Camblock_Intro_Wave_1', 1, 2.5, 'BugTrooperMelee_001'),
-    (5, '#Camblock_Intro_Wave_1', 6, 1.5, 'BugTrooperMelee_001'),
-    (6, '#Camblock_Intro_Wave_0', 1, 2.5, 'BugTrooperMelee_004'),
+    (3, '#Camblock_Intro_Wave_9', 7, 0.0, 'CS_Passive01_SpidermanTrouble', 'acd27a72-25a2-4035-ace3-20f0abfc81e4'),
+    (4, '#Camblock_Intro_Wave_1', 1, 2.5, 'BugTrooperMelee_001', '945fd869-2a78-4904-84e7-2718f29c6412'),
+    (5, '#Camblock_Intro_Wave_1', 6, 1.5, 'BugTrooperMelee_001', '945fd869-2a78-4904-84e7-2718f29c6412'),
+    (6, '#Camblock_Intro_Wave_0', 1, 2.5, 'BugTrooperMelee_004', '5076bb10-4905-4e12-b0cc-6fd377adb86b'),
 )
 
 
@@ -291,13 +292,18 @@ def bounded_attack(table, source):
                 multihit_count=a['multihit_count'])
 
 
-def recover(archive):
-    files = get_many(archive, (SCENE, INTRO, CROWD, TROUBLE, SPIDER, CAP,
-                                BUG_TEMPLATE, SEQUENCES, ATTACKS, SETTINGS, BUG_ANIM))
-    return recover_entries(files)
+def recover(archive, *, full_block=False, ko_corridor=False):
+    if ko_corridor and not full_block:
+        raise ParseError('KO corridor requires the full-block scene profile')
+    paths = (SCENE, INTRO, CROWD, TROUBLE, SPIDER, CAP, BUG_TEMPLATE, SEQUENCES, ATTACKS, SETTINGS, BUG_ANIM)
+    if full_block:
+        paths += (PLAYFIELD,)
+    return recover_entries(get_many(archive, paths), full_block=full_block, ko_corridor=ko_corridor)
 
 
-def recover_entries(files):
+def recover_entries(files, *, full_block=False, ko_corridor=False):
+    if ko_corridor and not full_block:
+        raise ParseError('KO corridor requires the full-block scene profile')
     scene = files[SCENE]
     cs, chapters, ready = read_cutscene(files[INTRO])
     player = single([key for key, (name, _, slot) in cs.items() if name == 'Player0' and slot == 0], 'solo player cast')
@@ -363,10 +369,9 @@ def recover_entries(files):
                         known_actor=row_actor[i] if i < len(row_actor) else None,
                         actor_id=group_ids[i] if i < len(group_ids) else None)
                    for i,r in enumerate(rows)]
-    for i, group, mask, seconds, name in RECORD_LAYOUT:
-        if {k:v for k,v in row_records[i].items() if k!='actor_id'} != dict(
-                index=i, tier_mask=mask, delay_s=seconds, threshold=0,
-                start_active=False, group=group, known_actor=name):
+    for i, group, mask, seconds, name, ident in RECORD_LAYOUT:
+        if row_records[i] != dict(index=i, tier_mask=mask, delay_s=seconds, threshold=0,
+                                  start_active=False, group=group, known_actor=name, actor_id=ident):
             raise ParseError(f'unexpected tier, identity or delay for opening row {i}')
     # Validate the nonblocking/Takeover bits of the three bound cutscene players.
     cutscenes = {}
@@ -418,7 +423,7 @@ def recover_entries(files):
                         engine_contract=dict(drop_height_mode='absolute_logical_height_plus_offset',
                                              drop_height_offset=20, preserve_authored_xy=True,
                                              save_world_fall_target_before_launch=True))
-    return dict(schema='marvel-opening-private-scalars/v1',
+    result = dict(schema='marvel-opening-private-scalars/v1',
                 authored=dict(intro=dict(wait_until_players_ready=ready,
                                          player_spawn=spawn_xyz, player_intro_destination=destination,
                                          blocking_wait_seconds=waits,
@@ -440,12 +445,20 @@ def recover_entries(files):
                   'actual late audio readiness and row-3/row-4 overlap timing',
                   'logical game resolution, body samples and enemy contact are not stored as authored drop parameters',
                   'starting hero HP assumes fresh progression; saved or custom settings are not a fixture fact'])
+    if full_block:
+        from normalize_opening_full_block import attach_full_block
+        attach_full_block(result, files, ko_corridor=ko_corridor)
+    return result
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('archive', type=Path)
     p.add_argument('output', type=Path)
+    p.add_argument('--full-block', action='store_true',
+                   help='validate MVQ2 coverage and include all Camblock_Intro solo records')
+    p.add_argument('--ko-corridor', action='store_true',
+                   help='with --full-block, explicitly validate MVQ3 KO coverage')
     a = p.parse_args()
     try:
         output = a.output.absolute()
@@ -453,7 +466,7 @@ def main():
         if any((q / '.git').is_file() or (q / '.git' / 'HEAD').is_file()
                for q in (target, *target.parents)):
             raise ValueError('output must stay outside Git worktrees')
-        result = recover(a.archive)
+        result = recover(a.archive, full_block=a.full_block, ko_corridor=a.ko_corridor)
         blob = json.dumps(result, indent=2, sort_keys=True, allow_nan=False).encode() + b'\n'
         fd = os.open(target / output.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'wb') as f:

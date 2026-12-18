@@ -73,6 +73,8 @@ def generate(a):
     short_watchdog=getattr(a,"force_ko_watchdog",False)
     enemy_first=getattr(a,"enemy_first",False)
     continuation=getattr(a,"continue_to_row6",False) or getattr(a,"continuation_dual",False)
+    full=getattr(a,"full_block",False)
+    continuation=continuation or full
     guarding=getattr(a,"guard_demo",False) or getattr(a,"guard_equal",False)
     data=json.loads(a.configuration.read_text())
     d=data["authored"]
@@ -142,6 +144,37 @@ def generate(a):
             ",.drop_face_left={"+str(not a4["facing_right"]).lower()+","+str(not a6["facing_right"]).lower()+"}"+
             ",.row4_timeout="+f(records[4]["delay_s"])+",.row6_timeout="+f(records[6]["delay_s"])+
             ",.passive_voice_wait="+f(dialogue["wait_s"]))
+    if full:
+        full_data=d["full_block"]
+        gate=full_data["camera_gate"]
+        if gate["never_unlock"] or gate["final_timeout_enabled"] or gate["final_blocker_threshold"]!=0:
+            raise ValueError("unsupported final camera policy")
+        if (full_data["terrain"]["magic"],full_data["terrain"]["cols"],
+            full_data["terrain"]["encoded_size_bytes"])!=("MVQ3",80,976) or block["rows"][13]["delay_s"]!=0:
+            raise ValueError("unsupported full local corridor/threshold")
+        late=[full_data["actors_by_row"][str(i)] for i in (8,12,13)]
+        names=("BugTrooperMelee_013","BugTrooperMelee_044","BugTrooperMelee_045")
+        if tuple(a["actor"] for a in late)!=names or len({a["actor_id"] for a in late})!=3:
+            raise ValueError("distinct late authored actors are required")
+        def late_settings(index, a):
+            spec=a["spawn_sequence"]
+            allowed=["SpawnTrigger","FallFromDropPosition","JumpToPosition"] if index==0 else ["SpawnTrigger","JumpToPosition"]
+            if [x["kind"] for x in spec["actions"]]!=allowed:
+                raise ValueError("unknown late spawn sequence")
+            j=spec["actions"][-1]
+            if j["end_at_peak"] or type(a["facing_right"]) is not bool:
+                raise ValueError("invalid late body/orientation data")
+            return "{"+",".join([
+                "MARVEL_LATE_DROP_BOUNCE" if index==0 else "MARVEL_LATE_HOP","270",
+                f(j["vertical_degrees"]),f(j["horizontal_degrees"]),f(j["speed"]),
+                f(wall["gravity_acceleration_setting"]),f(wall["gravity_max_speed_setting"]),
+                f(wall["jump_peak_speed"]),"true"])+"}"
+        more+=(",.continue_until_unlock=true,.camera_never_unlock=false"+
+               ",.late_origin={"+",".join(vector(e["origin"]) for e in late)+"}"+
+               ",.late_hp={"+",".join(str(bounded_u16(e["max_hp_unscaled"])) for e in late)+"}"+
+               ",.late_face_left={"+",".join(str(not e["facing_right"]).lower() for e in late)+"}"+
+               ",.late_cfg={"+",".join(late_settings(i,e) for i,e in enumerate(late))+"}"+
+               ",.row12_timeout="+f(block["rows"][12]["delay_s"]))
     if guarding:
         block_frames=ba["Block"]["frames"]
         shield=[]
@@ -183,7 +216,7 @@ def generate(a):
         ",.enemy_cooldown_after="+f(clocks["cooldown_easy_normal_hard_s"][1])+",\n"+
         ".enemy_reach=74,.player_reach=8,.hero_buffer_seconds=.0835f,.hurt_hero=.37f,.hurt_bug=.66f,\n"+
         ".freeze_hit=.10f,.push_strength=120,.push_decel=720,.intro_row_delay="+f(block["rows"][0]["delay_s"])+",.enemy_first_in_tie="+str(enemy_first).lower()+more+"};\n"+
-        "static const unsigned char private_terrain[]={"+",".join(map(str,build(assets[ENTRY])))+"};\n")
+        "static const unsigned char private_terrain[]={"+",".join(map(str,build(assets[ENTRY],ko_corridor=full)))+"};\n")
     return raw
 
 
@@ -196,6 +229,8 @@ def main():
     p.add_argument("--guard-demo",action="store_true")
     p.add_argument("--guard-equal",action="store_true")
     p.add_argument("--continue-to-row6",action="store_true")
+    p.add_argument("--full-block",action="store_true")
+    p.add_argument("--never-unlock",action="store_true",help="verify the terminal wave cannot override camera lock")
     p.add_argument("--continuation-dual",action="store_true")
     p.add_argument("--sanitize",action="store_true")
     p.add_argument("--enemy-first",action="store_true",help="visit the Bug first in the controlled collision pass")
@@ -203,6 +238,8 @@ def main():
     p.add_argument("--inject-enemy-mismatch",action="store_true",help="alter the reciprocal hit; test must fail")
     p.add_argument("--force-ko-watchdog",action="store_true",help="force the fallback; fixture must fail")
     a=p.parse_args()
+    if a.never_unlock and not a.full_block:
+        p.error("--never-unlock requires --full-block")
     here=Path(__file__).resolve().parent
     try:
         spec=generate(a)
@@ -215,9 +252,9 @@ def main():
             if a.sanitize:
                 argv+=["-fsanitize=address,undefined"]
             argv.extend(str(here/f) for f in ("opening_runtime.c","opening_terrain.c","wall_bug_spawn.c",
-                                             "bug_ko.c","bug_block.c","opening_runtime_test.c"))
+                                             "bug_ko.c","bug_block.c","late_bug_spawn.c","opening_runtime_test.c"))
             subprocess.run([*argv,"-lm","-o",str(exe)],check=True)
-            subprocess.run([str(exe)]+(["--guard-demo"] if a.guard_demo else ["--wrong-camera"] if a.wrong_camera else ["--no-input"] if a.no_input else ["--continuation-dual"] if a.continuation_dual else ["--continuation"] if a.continue_to_row6 else []),check=True)
+            subprocess.run([str(exe)]+(["--never-unlock" if a.never_unlock else "--full-block"] if a.full_block else ["--guard-demo"] if a.guard_demo else ["--wrong-camera"] if a.wrong_camera else ["--no-input"] if a.no_input else ["--continuation-dual"] if a.continuation_dual else ["--continuation"] if a.continue_to_row6 else []),check=True)
         return 0
     except (ValueError,OSError,KeyError,IndexError,subprocess.CalledProcessError) as e:
         print(f"FAIL: {e}",file=sys.stderr)

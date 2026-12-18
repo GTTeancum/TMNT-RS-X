@@ -1,4 +1,4 @@
-"""Build the exact Intro-local MVQ1 data from an owned MCI archive; output is private."""
+"""Build a bounded Intro-local collision sidecar from an owned MCI archive."""
 
 import argparse
 import os
@@ -10,6 +10,8 @@ from recover_combat import Reader, ParseError, get_many
 ENTRY = b"/Level/Playfield/Level01/Level01.zpbn"
 CELL = 8
 X, Y, COLS, ROWS = 320, 720, 61, 12
+FULL_COLS = 66
+KO_COLS = 80
 HEADER = struct.Struct("<4s6H")
 
 # Collision masks verified in this revision's ParisEngine FieldRVA:
@@ -18,7 +20,10 @@ HEADER = struct.Struct("<4s6H")
 TAGS = {0: 0, 4: 1, 5: 2}
 
 
-def build(data):
+def build(data, *, full_block=False, ko_corridor=False):
+    if full_block and ko_corridor:
+        raise ParseError("choose one explicit extended terrain profile")
+    cols = KO_COLS if ko_corridor else FULL_COLS if full_block else COLS
     r = Reader(data)
     r.expect("Paris.Engine.Graphics.Playfield.PlayfieldReadWriter")
     if (r.u32(), r.flag(), r.flag(), r.unpack("<h")) != (3, False, True, 3):
@@ -38,34 +43,39 @@ def build(data):
     raw = r.take(w * h * 2)
     cells = bytearray()
     for y in range(Y // CELL, Y // CELL + ROWS):
-        for x in range(X // CELL, X // CELL + COLS):
+        for x in range(X // CELL, X // CELL + cols):
             at = 2 * (y * w + x)
             tile, effect = raw[at], raw[at + 1]
             if effect or tile not in TAGS:
                 raise ParseError(f"unsupported tile/effect {tile}/{effect} at row {y}, col {x}")
             cells.append(TAGS[tile])
     # A flat adapter is allowed to stand only on this verified authored shape.
-    if cells != b"\x02" * COLS + b"\x01" * (COLS * (ROWS - 1)):
+    if cells != b"\x02" * cols + b"\x01" * (cols * (ROWS - 1)):
         raise ParseError("collision area differs from the verified flat Intro corridor")
-    return HEADER.pack(b"MVQ1", X, Y, COLS, ROWS, CELL, 0) + cells
+    magic = b"MVQ3" if ko_corridor else b"MVQ2" if full_block else b"MVQ1"
+    return HEADER.pack(magic, X, Y, cols, ROWS, CELL, 0) + cells
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("archive", type=Path, help="owner-supplied game archive")
     ap.add_argument("private_sidecar", type=Path, help="new output path, outside the repo")
+    profile = ap.add_mutually_exclusive_group()
+    profile.add_argument("--full-block", action="store_true", help="select the validated 66x12 MVQ2 crop")
+    profile.add_argument("--ko-corridor", action="store_true", help="select the validated 80x12 MVQ3 crop")
     args = ap.parse_args()
     try:
         parent = args.private_sidecar.parent.resolve(strict=True)
         if any((q / ".git").is_file() or (q / ".git" / "HEAD").is_file()
                for q in (parent, *parent.parents)):
             raise ValueError("output must stay outside Git worktrees")
-        result = build(get_many(args.archive, [ENTRY])[ENTRY])
+        result = build(get_many(args.archive, [ENTRY])[ENTRY],
+                       full_block=args.full_block, ko_corridor=args.ko_corridor)
         fd = os.open(parent / args.private_sidecar.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(result)
     except (OSError, ValueError) as err:
-        ap.exit(1, f"MVQ1: {err}\n")
+        ap.exit(1, f"MVQ: {err}\n")
     print(f"Wrote {len(result)} bytes to a private collision sidecar.")
 
 

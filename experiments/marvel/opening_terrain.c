@@ -10,20 +10,36 @@ static unsigned le16(const uint8_t *p)
 
 bool opening_terrain_decode(OpeningTerrain *out, const uint8_t *data, size_t size)
 {
-    size_t i;
+    unsigned cols;
+    size_t i, n;
     if (!out) return false;
-    out->cells = NULL;
-    if (!data || size != OPENING_TERRAIN_FILE_SIZE ||
-        data[0] != 'M' || data[1] != 'V' || data[2] != 'Q' || data[3] != '1' ||
+    *out = (OpeningTerrain){0};
+    if (!data || size < OPENING_TERRAIN_HEADER_SIZE ||
+        data[0] != 'M' || data[1] != 'V' || data[2] != 'Q' ||
         le16(data + 4) != OPENING_TERRAIN_X ||
         le16(data + 6) != OPENING_TERRAIN_Y ||
-        le16(data + 8) != OPENING_TERRAIN_COLS ||
         le16(data + 10) != OPENING_TERRAIN_ROWS ||
         le16(data + 12) != OPENING_TERRAIN_SCALE || le16(data + 14) != 0)
         return false;
-    for (i = OPENING_TERRAIN_HEADER_SIZE; i < size; ++i)
-        if (data[i] > CELL_ROOF) return false;
+    switch (data[3]) {
+    case '1': cols=OPENING_TERRAIN_COLS; break;
+    case '2': cols=OPENING_TERRAIN_FULL_COLS; break;
+    case '3': cols=OPENING_TERRAIN_KO_COLS; break;
+    default: return false;
+    }
+    n = (size_t)cols * OPENING_TERRAIN_ROWS;
+    if (le16(data + 8) != cols || size != OPENING_TERRAIN_HEADER_SIZE + n)
+        return false;
+    for (i = 0; i < n; ++i) {
+        const uint8_t cell = data[OPENING_TERRAIN_HEADER_SIZE + i];
+        /* The new footprint only claims the exact validated flat authored
+         * shape. Legacy MVQ1 retains its defined EMPTY/ROOF query behavior. */
+        if (cols == OPENING_TERRAIN_COLS ? cell > CELL_ROOF :
+            cell != (i < cols ? CELL_WALL : CELL_FLOOR))
+            return false;
+    }
     out->cells = data + OPENING_TERRAIN_HEADER_SIZE;
+    out->cols = (uint16_t)cols;
     return true;
 }
 
@@ -48,13 +64,18 @@ static OpeningGroundResult flat_footprint(const OpeningTerrain *terrain,
                                          IntRect r)
 {
     int x, y, x0, y0, x1, y1;
+    unsigned cols;
     bool empty = false;
     if (!terrain || !terrain->cells) return OPENING_GROUND_INVALID;
+    cols = terrain->cols;
+    if (cols != OPENING_TERRAIN_COLS && cols != OPENING_TERRAIN_FULL_COLS &&
+        cols != OPENING_TERRAIN_KO_COLS)
+        return OPENING_GROUND_INVALID;
     r.l -= OPENING_TERRAIN_X;
     r.r -= OPENING_TERRAIN_X;
     r.t -= OPENING_TERRAIN_Y;
     r.b -= OPENING_TERRAIN_Y;
-    if (r.l < 0 || r.t < 0 || r.r > OPENING_TERRAIN_COLS * OPENING_TERRAIN_SCALE ||
+    if (r.l < 0 || r.t < 0 || r.r > (int)cols * OPENING_TERRAIN_SCALE ||
         r.b > OPENING_TERRAIN_ROWS * OPENING_TERRAIN_SCALE)
         return OPENING_GROUND_OUTSIDE;
     x0 = r.l / OPENING_TERRAIN_SCALE;
@@ -63,7 +84,7 @@ static OpeningGroundResult flat_footprint(const OpeningTerrain *terrain,
     y1 = (r.b - 1) / OPENING_TERRAIN_SCALE;
     for (y = y0; y <= y1; ++y)
         for (x = x0; x <= x1; ++x) {
-            uint8_t cell = terrain->cells[y * OPENING_TERRAIN_COLS + x];
+            uint8_t cell = terrain->cells[(unsigned)y * cols + (unsigned)x];
             if (cell == CELL_WALL || cell == CELL_ROOF) return OPENING_GROUND_SOLID;
             if (cell == CELL_EMPTY) empty = true;
             else if (cell != CELL_FLOOR) return OPENING_GROUND_INVALID;

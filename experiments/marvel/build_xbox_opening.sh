@@ -46,7 +46,7 @@ python3 -B "$src/pack_opening_live.py" art "$1" "$2" "${mode[@]}" > "$stage/marv
 flags=(-I"$work" -I"$src" -I"$NXDK_DIR/lib/sdl/SDL2/include" -DXBOX -std=c11
        -ffunction-sections -fdata-sections -fno-fast-math -Wall -Wextra -Werror -Wno-unused-command-line-argument)
 objs=()
-for name in opening_xbox opening_runtime opening_terrain wall_bug_spawn bug_ko bug_block; do
+for name in opening_xbox opening_runtime opening_terrain wall_bug_spawn bug_ko bug_block late_bug_spawn; do
     nxdk-cc "${flags[@]}" -c "$src/$name.c" -o "$work/$name.obj"
     objs+=("$work/$name.obj")
 done

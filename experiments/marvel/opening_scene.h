@@ -9,7 +9,9 @@
 enum OpeningRow {
     OPENING_ROW_NONE=-1, OPENING_ROW_INTRO=0, OPENING_ROW_CROWD=1,
     OPENING_ROW_WALL_BUG=2, OPENING_ROW_TROUBLE=3,
-    OPENING_ROW_FIRST_DROP=4, OPENING_ROW_SECOND_DROP=6
+    OPENING_ROW_FIRST_DROP=4, OPENING_ROW_SECOND_DROP=6,
+    OPENING_ROW_BOUNCE=8, OPENING_ROW_FIRST_HOP=12, OPENING_ROW_FINAL_HOP=13,
+    OPENING_ROW_DONE=14
 };
 
 enum OpeningTransition {
@@ -25,7 +27,12 @@ enum OpeningTransition {
     OPENING_ISSUED_SECOND_DROP = 1u << 9,
     OPENING_ADVANCED_ON_TIMEOUT = 1u << 10,
     OPENING_FIRST_DROP_ENTERED = 1u << 11,
-    OPENING_SECOND_DROP_ENTERED = 1u << 12
+    OPENING_SECOND_DROP_ENTERED = 1u << 12,
+    OPENING_ISSUED_BOUNCE = 1u << 13,
+    OPENING_ISSUED_FIRST_HOP = 1u << 14,
+    OPENING_ISSUED_FINAL_HOP = 1u << 15,
+    OPENING_BLOCK_DONE = 1u << 16,
+    OPENING_CAMERA_RELEASED = 1u << 17
 };
 
 typedef struct OpeningVec3 { float x,y,z; } OpeningVec3;
@@ -51,14 +58,14 @@ enum OpeningPose {
     OPENING_POSE_LAND, OPENING_POSE_KO_ASCEND, OPENING_POSE_KO_DESCEND,
     OPENING_POSE_KO_BOUNCE, OPENING_POSE_DOWN, OPENING_POSE_BLOCK
 };
-enum { OPENING_FOE_LIMIT=3 };
+enum { OPENING_FOE_LIMIT=6 };
 typedef struct OpeningFoeWitness {
     unsigned identity; /* 2 wall, 3 first drop, 4 second drop */
     OpeningVec3 position;
-    unsigned frame;
+    unsigned frame, spawn_landings;
     enum OpeningPose pose;
     uint16_t hp;
-    bool active, visible, blocks, grounded, entered, ko_down, face_left;
+    bool active, visible, blocks, grounded, entered, ko_down, face_left, playfield_restored;
 } OpeningFoeWitness;
 typedef struct OpeningWitness {
     uint32_t tick;

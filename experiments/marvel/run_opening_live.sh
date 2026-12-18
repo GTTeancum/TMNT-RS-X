@@ -22,6 +22,6 @@ done
 python3 -B "$src/pack_opening_live.py" config "$archive" "$authored" "${mode[@]}" > "$tmp/opening_private_config.inc"
 python3 -B "$src/pack_opening_live.py" art "$archive" "$authored" "${mode[@]}" > "$tmp/opening.moa"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -O2 -I"$src" -I"$tmp" \
-  -I"$NXDK_DIR/lib/sdl/SDL2/include" "$src"/{opening_runtime,opening_terrain,wall_bug_spawn,bug_ko,bug_block,opening_live}.c \
+  -I"$NXDK_DIR/lib/sdl/SDL2/include" "$src"/{opening_runtime,opening_terrain,wall_bug_spawn,bug_ko,bug_block,late_bug_spawn,opening_live}.c \
   "${SDL2_LIB:-/lib/x86_64-linux-gnu/libSDL2-2.0.so.0}" -lm -o "$tmp/opening-live"
 "$tmp/opening-live" "$tmp/opening.moa" "$@"

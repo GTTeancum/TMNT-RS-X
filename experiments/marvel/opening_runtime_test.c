@@ -200,8 +200,108 @@ done:
     return result;
 }
 
+static int full_block(bool never_unlock)
+{
+    OpeningRuntimeConfig cfg=private_config;
+    if (!opening_terrain_decode(&cfg.terrain,private_terrain,sizeof private_terrain))
+        return fprintf(stderr,"invalid full-block terrain\n"),1;
+    cfg.camera_never_unlock=never_unlock;
+    OpeningRuntime *s=opening_runtime_create(&cfg);
+    if (!s) return fprintf(stderr,"could not initialize full-block config\n"),1;
+    OpeningWitness w={0};
+    unsigned admitted=0, done_tick=0, idle_push=0, defeated=0;
+    enum OpeningRow previous=OPENING_ROW_NONE;
+    int rc=1;
+    for (unsigned n=0;n<4500;++n) {
+        OpeningInput input={0};
+        if (w.player_has_control && !w.hit_frozen && w.row!=OPENING_ROW_FIRST_DROP) {
+            const OpeningFoeWitness *target=NULL;
+            float best=1e9f;
+            for (unsigned i=0;i<OPENING_FOE_LIMIT;++i) {
+                const OpeningFoeWitness *b=&w.foes[i];
+                if (!b->active || !b->entered || !b->hp) continue;
+                const float dx=b->position.x-w.hero.x,dy=b->position.y-w.hero.y;
+                const float dist=dx*dx+dy*dy;
+                if (dist<best) {best=dist;target=b;}
+            }
+            if (target) {
+                const float dx=target->position.x-w.hero.x,dy=target->position.y-w.hero.y;
+                if (fabsf(dy)>8) input.vertical=dy>0?1:-1;
+                else if (fabsf(dx)>68 || (dx<0)!=w.hero_face_left) input.horizontal=dx<0?-1:1;
+                else if (!idle_push) input.attack_pressed=input.attack_held=true;
+            }
+        }
+        idle_push=input.attack_pressed;
+        const OpeningWitness before=w;
+        if (!opening_runtime_tick(s,input,true,&w)) {
+            fprintf(stderr,"full block tick %u: %s\n",n,opening_runtime_error(s));
+            OpeningVec3 contact;unsigned actor;
+            if (opening_runtime_failed_contact(s,&contact,&actor))
+                fprintf(stderr,"unsupported actor %u at (%.3f,%.3f,%.3f)\n",actor,contact.x,contact.y,contact.z);
+            break;
+        }
+        if (w.row!=previous || w.incoming_hit_mask || w.accepted_hit_mask || w.camera_released)
+            printf("tick %u row %d player %u blockers %u attack-masks %u/%u camera %u/%u\n",
+                   w.tick,w.row,w.player_hp,w.blocker_count,w.accepted_hit_mask,w.incoming_hit_mask,
+                   w.camera_block_owned,w.camera_released);
+        previous=w.row;
+        admitted|=w.transitions;
+        unsigned enemy_hits=0;
+        bool bad_damage=false;
+        for (unsigned i=0;i<OPENING_FOE_LIMIT;++i) {
+            const unsigned bit=1u<<i, old=before.foes[i].hp, hp=w.foes[i].hp;
+            if (w.incoming_hit_mask&bit) ++enemy_hits;
+            if (w.accepted_hit_mask&bit) {
+                if (!before.foes[i].active || !old || !w.foes[i].active ||
+                    hp!=(old>20?old-20:0)) bad_damage=true;
+                else if (!hp) defeated|=bit;
+            } else if (before.foes[i].active && hp!=old) {
+                bad_damage=true;
+            }
+        }
+        if (n && (before.player_hp<w.player_hp || before.player_hp-w.player_hp!=(int)(10*enemy_hits)))
+            bad_damage=true;
+        if (bad_damage) {
+            fprintf(stderr,"full block tick %u: unexpected accepted or reciprocal damage\n",w.tick);break;
+        }
+        if (w.foes[3].entered && w.foes[3].spawn_landings!=2) {
+            fprintf(stderr,"bounce foe entered before its second landing\n");break;
+        }
+        if ((w.transitions&OPENING_BLOCK_DONE)!=0) {
+            if (w.blocker_count || !w.camera_block_owned || w.camera_released ||
+                defeated!=(1u<<OPENING_FOE_LIMIT)-1) break;
+            done_tick=w.tick;
+        }
+        if (w.camera_released) {
+            unsigned late=OPENING_ISSUED_BOUNCE|OPENING_ISSUED_FIRST_HOP|OPENING_ISSUED_FINAL_HOP;
+            if (!never_unlock && w.tick==done_tick+1 && done_tick && (admitted&late)==late && w.row==OPENING_ROW_DONE &&
+                w.foes[3].spawn_landings==2 && w.foes[4].spawn_landings==1 &&
+                w.foes[5].spawn_landings==1 && !w.camera_block_owned) {
+                puts("PASS: final solo block exhausted all six foes; owning camera observed Done and released.");
+                rc=0;
+            }
+            break;
+        }
+        if (done_tick && never_unlock) {
+            if (!w.camera_block_owned || w.row!=OPENING_ROW_DONE || w.blocker_count) break;
+            if (w.tick==done_tick+60) {
+                puts("PASS: NeverUnlock preserves framing after all six combat defeats and wave exhaustion.");
+                rc=0;
+                break;
+            }
+        }
+        if (!w.player_hp) {
+            fprintf(stderr,"player was defeated before full-block release\n");break;
+        }
+    }
+    opening_runtime_destroy(s);
+    return rc;
+}
+
 int main(int argc,char **argv)
 {
+    if (argc==2 && !strcmp(argv[1],"--full-block")) return full_block(false);
+    if (argc==2 && !strcmp(argv[1],"--never-unlock")) return full_block(true);
     if (argc==1) return run(false,false,false,false,false);
     if (argc==2 && !strcmp(argv[1],"--no-input")) return run(true,false,false,false,false);
     if (argc==2 && !strcmp(argv[1],"--wrong-camera")) return run(false,true,false,false,false);

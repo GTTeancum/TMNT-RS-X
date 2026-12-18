@@ -10,16 +10,24 @@
 enum {
     OPENING_TERRAIN_X = 320,
     OPENING_TERRAIN_Y = 720,
-    OPENING_TERRAIN_COLS = 61,
+    OPENING_TERRAIN_COLS = 61,  /* MVQ1 / legacy source crop */
+    OPENING_TERRAIN_FULL_COLS = 66, /* MVQ2 / through x=848 (exclusive) */
+    OPENING_TERRAIN_KO_COLS = 80, /* MVQ3 / through x=960 (exclusive) */
     OPENING_TERRAIN_ROWS = 12,
     OPENING_TERRAIN_SCALE = 8,
     OPENING_TERRAIN_HEADER_SIZE = 16,
     OPENING_TERRAIN_FILE_SIZE = OPENING_TERRAIN_HEADER_SIZE +
-                                OPENING_TERRAIN_COLS * OPENING_TERRAIN_ROWS
+                                OPENING_TERRAIN_COLS * OPENING_TERRAIN_ROWS,
+    OPENING_TERRAIN_FULL_FILE_SIZE = OPENING_TERRAIN_HEADER_SIZE +
+                                     OPENING_TERRAIN_FULL_COLS * OPENING_TERRAIN_ROWS,
+    OPENING_TERRAIN_KO_FILE_SIZE = OPENING_TERRAIN_HEADER_SIZE +
+                                   OPENING_TERRAIN_KO_COLS * OPENING_TERRAIN_ROWS,
+    OPENING_TERRAIN_MAX_FILE_SIZE = OPENING_TERRAIN_KO_FILE_SIZE
 };
 
 typedef struct OpeningTerrain {
     const uint8_t *cells;   /* Validated borrowed bytes; keep backing buffer alive. */
+    uint16_t cols;           /* Validated row stride, 61/66/80; zero on decode failure. */
 } OpeningTerrain;
 
 typedef struct OpeningBody {
@@ -40,6 +48,8 @@ typedef enum OpeningGroundResult {
     OPENING_GROUND_INVALID
 } OpeningGroundResult;
 
+/* Accept only the vetted local crop formats. Data must remain unmodified
+ * while its decoded view is in use. Pass the actual read length, not capacity. */
 bool opening_terrain_decode(OpeningTerrain *out, const uint8_t *data, size_t size);
 
 /* Read-only XY query. Writes floor_z only on OK. Do not turn OK into an

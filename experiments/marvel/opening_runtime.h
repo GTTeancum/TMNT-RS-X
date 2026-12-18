@@ -4,6 +4,7 @@
 #include "opening_scene.h"
 #include "opening_terrain.h"
 #include "wall_bug_spawn.h"
+#include "late_bug_spawn.h"
 #include "bug_ko.h"
 #include "bug_block.h"
 
@@ -42,6 +43,12 @@ typedef struct OpeningRuntimeConfig {
     uint16_t drop_hp[2];
     bool drop_face_left[2];
     float drop_camera_height, row4_timeout, row6_timeout, passive_voice_wait;
+    bool continue_until_unlock, camera_never_unlock;
+    OpeningVec3 late_origin[3];
+    uint16_t late_hp[3];
+    bool late_face_left[3];
+    MarvelLateSpawnConfig late_cfg[3];
+    float row12_timeout;
 } OpeningRuntimeConfig;
 
 typedef struct OpeningRuntime OpeningRuntime;
@@ -56,4 +63,5 @@ void opening_runtime_audio_ready(OpeningRuntime *s,bool ready);
 bool opening_runtime_tick(OpeningRuntime *s, OpeningInput in,
                           bool intro_ready, OpeningWitness *out);
 const char *opening_runtime_error(const OpeningRuntime *s);
+bool opening_runtime_failed_contact(const OpeningRuntime *s, OpeningVec3 *position, unsigned *actor);
 #endif
