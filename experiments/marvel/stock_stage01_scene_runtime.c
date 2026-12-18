@@ -23,6 +23,26 @@ static bool layer(MarvelStockStage01SceneRuntime *s,MarvelWorldPhase p,float dt)
         ok=marvel_stock_game_object_layer_freeze(&s->layer,&s->next_tick,dt);
     return ok&&s->native.native_playfield_after_go(s->native.world,p,dt);
 }
+static bool terrain(MarvelStockStage01SceneRuntime *s,bool post)
+{
+    const MarvelCookedHeightBinding m={&s->content->collision,s->content->height_rows,s->content->height_count};
+    for (size_t i=0;i<s->native.active_body_count(s->native.world);++i) {
+        MarvelSoloBody *body=NULL;
+        MarvelStockDisplacement *motion=NULL;
+        if (!s->native.active_body(s->native.world,i,&body,&motion)||!body||!motion)
+            return false;
+        if (post) {
+            if (!marvel_stock_rigid_post_terrain3d(body,&m)) return false;
+        } else if (body->mask&MARVEL_BODY_PLAYFIELD) {
+            MarvelStockTerrainSweepOps o={0};
+            if (!s->native.active_body_terrain(s->native.world,i,&o)||
+                !marvel_stock_stage01_sweep(body,motion,&m,&o))
+                return false;
+        }
+    }
+    return true;
+}
+
 static bool step(void *ctx,MarvelWorldPhase p,float dt)
 {
     MarvelStockStage01SceneRuntime *s=ctx;
@@ -40,6 +60,11 @@ static bool step(void *ctx,MarvelWorldPhase p,float dt)
                     return false;
             }
             return true;
+        case MARVEL_BODY_TEST_PLAYFIELD_FIRST:
+        case MARVEL_BODY_TEST_PLAYFIELD_AGAIN:
+            return terrain(s,false);
+        case MARVEL_BODY_POST_TICK_ALL:
+            return terrain(s,true);
         case MARVEL_ATTACK_VISIT_LIVE_BOXES:
             return marvel_stock_attack_drain(&s->pending_attacks,&s->attack_caches,&s->attack_drain)&&
                    marvel_stock_attack_pass(&s->attack_caches,s->attack_ops,s->attack_world);
@@ -57,7 +82,8 @@ bool marvel_stock_stage01_scene_tick(MarvelStockStage01SceneRuntime *s,float dt)
         !s->boot_result||s->boot_result->failed||!s->boot_result->focused||
         !s->native.observe_scene_clocks||!s->native.set_scene_freeze||!s->native.remaining_phase||
         !s->native.native_tile_layers_before_go||!s->native.native_playfield_after_go||
-        !s->native.active_body_count||!s->native.active_body||!s->attack_ops||!s->damage_display)
+        !s->native.active_body_count||!s->native.active_body||!s->native.active_body_terrain||
+        !s->attack_ops||!s->damage_display)
         return false;
 
     const MarvelSoloSceneOps clocks={.phase=step,.read=read_clocks,.write_freeze=write_freeze,.local_seats=1};
