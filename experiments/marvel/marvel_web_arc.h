@@ -84,6 +84,7 @@ typedef struct MarvelWebArcVisitOps {
     bool has_controller;
     bool (*current_route)(void *,const Character *,MarvelWebRoute *);
     bool (*play_loop_sound)(void *,Character *,bool kick);
+    /* Return transport/adapter success; managed UpdateAttack result is ignored. */
     bool (*update_existing_attack)(void *,Character *,float dt,bool);
     bool (*facing_right)(void *,const Character *,bool *);
     bool (*should_jump)(void *,Character *,bool *);
