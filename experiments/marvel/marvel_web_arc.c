@@ -236,3 +236,52 @@ bool marvel_web_arc_exit(Character *c,MarvelWebArcEntryState *e,const MarvelWebA
     c->hasOverrideDecel=true;
     return true;
 }
+
+bool marvel_web_arc_visit(Character *c,MarvelWebArc *a,MarvelWebArcEntryState *e,MarvelWebEntryOwner *w,
+                          const MarvelWebEntrySettings *settings,const MarvelWebEntryOps *entry,
+                          const MarvelWebArcVisitOps *o,float dt)
+{
+    MarvelWebRoute route;
+    if(!c||!a||!e||!w||!settings||!entry||!o||!isfinite(dt)||dt<0.f||!o->current_route||
+       !o->play_loop_sound||!o->current_route(o->ctx,c,&route)||
+       (route!=MARVEL_WEB_SWING&&route!=MARVEL_WEB_KICK)||
+       !o->play_loop_sound(o->ctx,c,route==MARVEL_WEB_KICK)) return false;
+    if(c->currentAttack){
+        if(!o->current_route(o->ctx,c,&route)) return false;
+        if(route==MARVEL_WEB_KICK&&
+           (!o->update_existing_attack||!o->update_existing_attack(o->ctx,c,dt,false))) return false;
+    }
+    if(charIsFrozen(c)) return true;
+    bool right;
+    if(!o->facing_right||!o->facing_right(o->ctx,c,&right)||
+       !marvel_web_arc_drive(a,c,right,dt,o->ctx,o->apply_fall_through)) return false;
+    e->local_timer-=dt;
+    e->cooldown-=dt;
+    if(!o->current_route(o->ctx,c,&route)) return false;
+    if(route!=MARVEL_WEB_SWING&&e->cooldown<0.f&&o->has_controller){
+        bool pressed;
+        if(!o->should_jump||!o->should_jump(o->ctx,c,&pressed)) return false;
+        if(pressed) return marvel_web_request(c,w,settings,entry,MARVEL_WEB_SWING);
+    }
+    if(!o->current_route(o->ctx,c,&route)) return false;
+    if(route!=MARVEL_WEB_KICK&&e->cooldown<0.f&&o->has_controller){
+        bool pressed;
+        if(!o->should_attack||!o->should_attack(o->ctx,c,&pressed)) return false;
+        if(pressed) return marvel_web_request(c,w,settings,entry,MARVEL_WEB_KICK);
+    }
+    MarvelWebArcContacts contact;
+    if(!o->read_contacts||!o->read_contacts(o->ctx,c,&contact)) return false;
+    const MarvelWebArcStop stop=marvel_web_arc_stop_gate(e,&contact);
+    if(stop==MARVEL_WEB_ARC_STOP_UNSUPPORTED) return false;
+    if(stop==MARVEL_WEB_ARC_STOP)
+        return o->stop_existing_swing&&o->stop_existing_swing(o->ctx,c);
+    MarvelWebArcTurn turn;
+    MarvelWebArcControl control;
+    bool lean;
+    if(!o->read_turn||!o->read_arc_control||!o->read_turn(o->ctx,c,&turn)||
+       !o->current_route(o->ctx,c,&route)||
+       !o->read_arc_control(o->ctx,c,route==MARVEL_WEB_KICK,&control)||
+       !marvel_web_arc_turn(a,e,&turn,&lean)) return false;
+    control.leaning=lean;
+    return marvel_web_arc_update(a,&control,dt);
+}

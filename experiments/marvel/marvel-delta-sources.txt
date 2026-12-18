@@ -21,3 +21,4 @@ marvel_partner_policy.c
 marvel_result_xp.c
 marvel_web_arc.c
 marvel_web_entry.c
+marvel_webpull_contact.c

@@ -64,3 +64,13 @@ Leaving the pair restores the top camera boundary and gravity cap, uses
 the actual hit-wall latch for authored horizontal speed/auto cooldown,
 then applies the selected normal or Kick release speed and cooldown and
 sets the native deceleration override. No extra attack or sound bus.
+
+The product visit wrapper orders the existing services exactly around
+these calculations: loop sound (and an ongoing Kick's native attack
+step) before the freeze gate; native displacement request; subtract the
+owner's actual local timer and interrupt cooldown; existing jump/attack
+offers; true authority/collision-based stop; then turn/lean and numeric
+arc tail. The existing Player FSM must call it at the active Swing/Kick
+visit. This is a new Marvel ability policy, not a new actor or scene clock;
+it does not assert active product wiring, renderer integration, or runtime
+parity.

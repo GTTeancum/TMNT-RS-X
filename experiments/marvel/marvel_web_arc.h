@@ -79,4 +79,25 @@ typedef struct MarvelWebArcExitOps {
 } MarvelWebArcExitOps;
 bool marvel_web_arc_exit(Character *,MarvelWebArcEntryState *,const MarvelWebArcExit *,
                          const MarvelWebArcExitOps *);
+typedef struct MarvelWebArcVisitOps {
+    void *ctx;
+    bool has_controller;
+    bool (*current_route)(void *,const Character *,MarvelWebRoute *);
+    bool (*play_loop_sound)(void *,Character *,bool kick);
+    bool (*update_existing_attack)(void *,Character *,float dt,bool);
+    bool (*facing_right)(void *,const Character *,bool *);
+    bool (*should_jump)(void *,Character *,bool *);
+    bool (*should_attack)(void *,Character *,bool *);
+    bool (*read_contacts)(void *,const Character *,MarvelWebArcContacts *);
+    bool (*stop_existing_swing)(void *,Character *);
+    bool (*read_turn)(void *,const Character *,MarvelWebArcTurn *);
+    bool (*read_arc_control)(void *,const Character *,bool kick,MarvelWebArcControl *);
+    MarvelWebFallThrough apply_fall_through;
+} MarvelWebArcVisitOps;
+
+/* Exact product-owned Swing/Kick visit. Existing Player/Character FSM
+ * invokes this in its actual state, not alongside a second actor Tick. */
+bool marvel_web_arc_visit(Character *,MarvelWebArc *,MarvelWebArcEntryState *,MarvelWebEntryOwner *,
+                          const MarvelWebEntrySettings *,const MarvelWebEntryOps *,
+                          const MarvelWebArcVisitOps *,float dt);
 #endif
