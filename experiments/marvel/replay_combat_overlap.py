@@ -1,8 +1,8 @@
 """Exercise the C overlap filter with locally recovered authored boxes.
 
-Args: private combat_fixture.json, compiled shared combat_overlap library.
+Args: private combat_fixture.json, shared overlap and animation libraries.
 Positions, activity and mask values are controlled test inputs, not a
-recording of an actual match. No animation ticking or damage is simulated.
+recording of an actual match. No damage is simulated.
 """
 import argparse
 import ctypes as C
@@ -31,7 +31,7 @@ def project(rect, depth, actor, x=0, y=0, z=0, facing_left=False):
                y + depth[0], y + depth[1], 1, actor, True)
 
 
-def run(fixture, library):
+def run(fixture, library, animation_library):
     if fixture.stat().st_size > 1024 * 1024:
         raise ValueError("oversize combat fixture")
     data = json.loads(fixture.read_text())
@@ -83,16 +83,49 @@ def run(fixture, library):
             if got != expected:
                 raise ValueError(f"frame {i}: expected {expected}, got {got}")
             checks += 1
-    print(f"PASS: {checks} authored-box comparisons at fixed placements.")
+    step = C.CDLL(str(animation_library.resolve())).marvel_step_forward
+    step.argtypes = [C.POINTER(C.c_float), C.c_size_t, C.POINTER(C.c_size_t),
+                     C.POINTER(C.c_float), C.c_float, C.c_float]
+    step.restype = C.c_int
+    durations = (C.c_float * len(frames))(*(f["duration_s"] for f in frames))
+    current = C.c_size_t(0)
+    left = C.c_float(durations[0])
+    tick_checks = 0
+
+    def tick(dt, expected_status, expected_frame, hit_expected):
+        nonlocal tick_checks
+        status = step(durations, len(frames), C.byref(current), C.byref(left), dt, 1.0)
+        if (status, current.value) != (expected_status, expected_frame):
+            raise ValueError("authored animation advanced differently from fixture expectation")
+        frame = frames[current.value]
+        hit = any(c(project(rect, atk_depth, 1), timed_target, True)
+                  for rect, _ in frame["attack_boxes"])
+        if hit != hit_expected:
+            raise ValueError("wrong hit candidate during authored animation stepping")
+        tick_checks += 1
+
+    normal = project(attack_rect, atk_depth, 1)
+    timed_target = project(hurt_rect, victim_depth, 2,
+                           x=normal.x + normal.width - hurt_rect[0] - 1)
+    # A very large tick still cannot skip the next authored frame. Check
+    # the pre-hit, active, held-active, recovery and end boundaries.
+    tick(1.0, 1, 1, False)
+    tick(1.0, 1, 2, True)
+    tick(durations[2] / 2, 0, 2, True)
+    tick(1.0, 1, 3, False)
+    tick(1.0, 1, 4, False)
+    tick(1.0, 2, 4, False)
+    print(f"PASS: {checks} authored-box comparisons and {tick_checks} animation-tick comparisons.")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("fixture", type=Path)
     p.add_argument("library", type=Path)
+    p.add_argument("animation_library", type=Path)
     args = p.parse_args()
     try:
-        run(args.fixture, args.library)
+        run(args.fixture, args.library, args.animation_library)
     except (OSError, TypeError, ValueError, KeyError, IndexError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
