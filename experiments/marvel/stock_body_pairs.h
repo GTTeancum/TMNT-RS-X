@@ -42,7 +42,9 @@ typedef struct MarvelBodyPairOps {
      * duplicate arrays). Attach adds the child and sets its live parent. */
     bool (*linked_children_contains)(void *,MarvelBodyPairItem *,MarvelBodyPairItem *,bool *);
     bool (*attach_child)(void *,MarvelBodyPairItem *,MarvelBodyPairItem *);
-    bool (*mark_fallthrough)(void *,MarvelBodyPairItem *);
+    /* Pair setter is flag-only. TickLinks has a distinct operation that also
+     * clears LinkDisplacement; do not use it here. */
+    bool (*set_fallthrough_link_flag)(void *,MarvelBodyPairItem *);
     /* Receives dirty-body service after diagnostic warning if any.
      * No allocation, no simulation; reads remain live at next capture. */
     bool (*refresh_registration)(void *,MarvelBodyPairItem *);
@@ -59,6 +61,9 @@ bool marvel_stock_body_update_cache(MarvelBodyPairCache *,MarvelBodyPairItem *co
 bool marvel_stock_body_invalidate(MarvelStockPendingBodies *,MarvelBodyPairItem *,
                                   bool disable_invalidate,bool owner_found_in_scene_object_list,
                                   const MarvelBodyPairOps *,void *);
+/* UpdateAttackCache's separate raw Add: takes a real main body (enabled
+ * or disabled), bypasses direct-invalidation warning and disable gate. */
+bool marvel_stock_body_enqueue_from_attack_cache(MarvelStockPendingBodies *,MarvelBodyPairItem *);
 bool marvel_stock_body_drain(MarvelStockPendingBodies *,MarvelBodyPairCache *,
                              const MarvelBodyPairOps *,void *);
 /* Call after first terrain and actual link phase, before second terrain.

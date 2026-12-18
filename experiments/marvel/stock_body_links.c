@@ -33,9 +33,12 @@ bool marvel_stock_body_link_tick(const MarvelStockBodyLinkOps *o,const MarvelSol
             if (!o->mark_child_fallthrough(o->ctx,v.identity)) return false;
             continue;
         }
-        if (!v.fallthrough_link&&!o->move_child_then_store_delta(o->ctx,v.identity,
-            (MarvelRingPoint){v.body->p.x+d.x,v.body->p.y+d.y,v.body->p.z+d.z},d))
-            return false;
+        if (!v.fallthrough_link) {
+            const MarvelRingPoint before=v.body->p;
+            const MarvelRingPoint after={before.x+d.x,before.y+d.y,before.z+d.z};
+            if (!v.motion||!o->move_child_then_store_delta(o->ctx,v.identity,after,d)) return false;
+            marvel_stock_rigid_body_note_position(v.motion,before,after);
+        }
     }
 
     if (!i4(p->p.x)||!i4(p->p.y)) return false;

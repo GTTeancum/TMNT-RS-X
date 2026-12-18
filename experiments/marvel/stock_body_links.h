@@ -1,11 +1,12 @@
 #ifndef MARVEL_STOCK_BODY_LINKS_H
 #define MARVEL_STOCK_BODY_LINKS_H
-#include "solo_body_contact.h"
+#include "stock_displacement.h"
 #include "stage01_boot.h"
 
 typedef struct MarvelStockBodyLink {
     MarvelStage01Id identity;
     const MarvelSoloBody *body;
+    MarvelStockDisplacement *motion;
     bool owner_is_network_object,has_link_parent,permanent,fallthrough_link;
 } MarvelStockBodyLink;
 typedef struct MarvelStockBodyLinkOps {

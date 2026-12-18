@@ -48,7 +48,7 @@ bool marvel_stock_body_update_cache(MarvelBodyPairCache *c,MarvelBodyPairItem *c
     if (!cache_ok(c)||!ops||(count&&!invalidated)) return false;
     for (size_t i=0;i<count;++i) {
         MarvelBodyPairItem *a=invalidated[i];
-        if (!a||!a->body) return false;
+        if (!a||!a->body||!a->motion) return false;
         if (a->body->enabled&&a->owner&&a->owner_in_active_scene) {
             /* Enum also has NONE and ALL keys; manager traverses 13 bit
              * indices, but no registered key exists for bits 11 or 12. */
@@ -68,6 +68,39 @@ bool marvel_stock_body_update_cache(MarvelBodyPairCache *c,MarvelBodyPairItem *c
     }
     return true;
 }
+bool marvel_stock_body_invalidate(MarvelStockPendingBodies *p,MarvelBodyPairItem *a,
+                                  bool disabled,bool owner_found,
+                                  const MarvelBodyPairOps *ops,void *ctx)
+{
+    if (!p||!ops||!list_ok(&p->batch)) return false;
+    if (disabled||!a) return true;
+    if (!a->body||!a->motion) return false;
+    if (a->owner&&!owner_found&&ops->warn_owner_not_in_scene_registry&&
+        !ops->warn_owner_not_in_scene_registry(ctx,a)) return false;
+    return marvel_stock_body_enqueue_from_attack_cache(p,a);
+}
+bool marvel_stock_body_enqueue_from_attack_cache(MarvelStockPendingBodies *p,MarvelBodyPairItem *a)
+{
+    if (!p||!list_ok(&p->batch)) return false;
+    if (!a) return true;
+    if (!a->body||!a->motion) return false;
+    if (p->draining) return index_of(&p->batch,a)<p->batch.count;
+    return ordered_add(&p->batch,a,false);
+}
+bool marvel_stock_body_drain(MarvelStockPendingBodies *p,MarvelBodyPairCache *c,
+                             const MarvelBodyPairOps *ops,void *ctx)
+{
+    if (!p||!ops||!list_ok(&p->batch)||p->draining||!cache_ok(c)) return false;
+    p->draining=true;
+    for (size_t i=0;i<p->batch.count;++i) {
+        MarvelBodyPairItem *a=p->batch.item[i];
+        if ((ops->refresh_registration&&!ops->refresh_registration(ctx,a))||
+            !marvel_stock_body_update_cache(c,&a,1,ops,ctx)) return false;
+    }
+    p->batch.count=0;
+    p->draining=false;
+    return true;
+}
 static bool finite_xyz(MarvelRingPoint p)
 {
     return isfinite(p.x)&&isfinite(p.y)&&isfinite(p.z);
@@ -75,22 +108,6 @@ static bool finite_xyz(MarvelRingPoint p)
 static bool rect_ok(MarvelRingRect r)
 {
     return r.w>=0&&r.h>=0;
-}
-static bool coord(float p,int *out)
-{
-    if (!isfinite(p)||(double)p<INT32_MIN||(double)p>INT32_MAX) return false;
-    const int32_t n=(int32_t)p; /* conv.i4 truncates toward zero first */
-    *out=n>=0?n/256:(int)(-((-(int64_t)n+255)/256));
-    return true;
-}
-static bool quadrant(MarvelBodyPairItem *a,MarvelRingPoint p,MarvelRingRect r,int out[2],
-                     const MarvelBodyPairOps *ops,void *ctx)
-{
-    if (!rect_ok(r)) return false;
-    if (ops->read_cached_quadrant) return ops->read_cached_quadrant(ctx,a,out);
-    return a->fixed_collision_box&&
-           coord(p.x+(float)r.x+(float)(r.w/2),out)&&
-           coord(p.y+(float)r.y+(float)(r.h/2),out+1);
 }
 static bool in_near_quadrants(const int a[2],const int b[2],MarvelRingRect ar,MarvelRingRect br)
 {
@@ -114,6 +131,11 @@ static Depth overlap(MarvelRingPoint a,MarvelRingRect ar,MarvelRingPoint b,Marve
 }
 static int sign(float x) { return (x>0.0f)-(x<0.0f); }
 
+static bool contains_child(const MarvelBodyPairOps *o,void *ctx,MarvelBodyPairItem *parent,
+                           MarvelBodyPairItem *child,bool *found)
+{
+    return o->linked_children_contains&&o->linked_children_contains(ctx,parent,child,found);
+}
 static bool solve(MarvelBodyPairItem *a,MarvelBodyPairItem *b,MarvelRingPoint *work,
                   MarvelRingPoint move,bool y,const MarvelBodyPairOps *ops,void *ctx,
                   MarvelBodyPairStats *stats,bool *solved)
@@ -122,33 +144,59 @@ static bool solve(MarvelBodyPairItem *a,MarvelBodyPairItem *b,MarvelRingPoint *w
     *solved=false;
     if (!(other->type&PAIR_PLAYFIELD)||!(p->collide_with_tiles&b->playfield_type))
         return true;
-    /* Floor-through direction/link propagation uses its own sided history.
-     * Active attachments are external to this conservative branch. */
-    if ((b->playfield_type&PAIR_ONE_WAY)||a->link_parent||b->link_parent||
-        a->has_linked_children||b->has_linked_children||b->links_collided_objects||
-        a->fallthrough_link||b->fallthrough_link||!rect_ok(p->box)||!rect_ok(other->box)||
-        !finite_xyz(other->p)||!finite_xyz(other->previous))
-        return false;
-    const Depth dep=overlap(*work,p->box,other->p,other->box);
-    if (!dep.x||!dep.y) return true;
-    const float bdx=other->p.x-other->previous.x,bdy=other->p.y-other->previous.y;
-    if (y) {
-        if (fabsf(dep.x)<fabsf(bdx)||b->disable_repulse_y) return true;
-        work->y+=dep.y;
-        if (fabsf(dep.y)>fabsf(p->terrain_collision.y)||dep.y<0.0f)
-            p->terrain_collision.y=dep.y;
+    if (!rect_ok(p->box)||!rect_ok(other->box)||!finite_xyz(other->p)||
+        !finite_xyz(other->previous)||!finite_xyz(a->link_displacement)) return false;
+    const bool one_way=(b->playfield_type&PAIR_ONE_WAY)!=0;
+    const bool from_above=floor((double)p->previous.y)+(double)p->box.y+(double)p->box.h<=
+                          ceil((double)other->previous.y)+(double)other->box.y;
+    const bool falls=p->fell_through||p->fall_through||a->fallthrough_link;
+    if (one_way&&(move.y-a->link_displacement.y<0.0f||(falls&&from_above)||
+                   !y||(!from_above&&a->can_go_up_through))) {
+        if (y&&falls) p->fell_through=true;
     } else {
-        if ((a->playfield_type&&move.x==0.0f)||fabsf(dep.y)<fabsf(bdy)||b->disable_repulse_x)
-            return true;
-        work->x+=dep.x;
-        if (fabsf(dep.x)>fabsf(p->terrain_collision.x)) p->terrain_collision.x=dep.x;
+        const Depth dep=overlap(*work,p->box,other->p,other->box);
+        const float bdx=other->p.x-other->previous.x,bdy=other->p.y-other->previous.y;
+        if (dep.x&&dep.y) {
+            if (y) {
+                if (fabsf(dep.x)>=fabsf(bdx)&&!b->disable_repulse_y) {
+                    work->y+=dep.y;
+                    if (fabsf(dep.y)>fabsf(p->terrain_collision.y)||dep.y<0.0f)
+                        p->terrain_collision.y=dep.y;
+                    *solved=true;
+                }
+            } else if ((!a->playfield_type||move.x!=0.0f)&&fabsf(dep.y)>=fabsf(bdy)&&
+                       !b->disable_repulse_x) {
+                work->x+=dep.x;
+                if (fabsf(dep.x)>fabsf(p->terrain_collision.x)) p->terrain_collision.x=dep.x;
+                *solved=true;
+            }
+        }
     }
-    *solved=true;
-    if (!a->owner) return true;
+    if (!*solved||!a->owner) {
+        if (y&&a->link_parent&&p->fell_through) {
+            bool found;
+            if (!contains_child(ops,ctx,b,a,&found)) return false;
+            if (found) {
+                if (!ops->set_fallthrough_link_flag||!ops->set_fallthrough_link_flag(ctx,a)) return false;
+                a->fallthrough_link=true;
+            }
+        }
+        return true;
+    }
     ++stats->solved_with_owner;
     if (!ops->has_collided||!ops->has_collided(ctx,a,b)) return false;
     a->pushed_against=b;
-    /* Read again after the source callback before the optional carry. */
+    a->motion->pushed_against=(uintptr_t)b->body;
+    /* Stock attaches only after the source collision callback, then rereads
+     * link state before optional carry. It leaves an already-listed child
+     * alone, even if its parent backreference is absent. */
+    if (!a->link_parent&&!a->link_ignore&&b->links_collided_objects&&
+        p->terrain_collision.x==0.0f&&p->terrain_collision.y<0.0f) {
+        bool found;
+        if (!contains_child(ops,ctx,b,a,&found)) return false;
+        if (!found&&(!ops->attach_child||!ops->attach_child(ctx,b,a)||a->link_parent!=b))
+            return false;
+    }
     if (!a->link_parent&&!a->link_ignore) {
         if (!y&&p->terrain_collision.x!=0.0f&&
             sign(p->terrain_collision.x)==sign(other->p.x-other->previous.x))
@@ -157,7 +205,7 @@ static bool solve(MarvelBodyPairItem *a,MarvelBodyPairItem *b,MarvelRingPoint *w
                  sign(p->terrain_collision.y)==sign(other->p.y-other->previous.y))
             work->y+=other->p.y-other->previous.y;
     }
-    return !a->link_parent&&!b->link_parent; /* an unmodeled custom receipt cannot grow links */
+    return true;
 }
 
 bool marvel_stock_body_pairs(const MarvelBodyPairCache *c,const MarvelBodyPairOps *ops,void *ctx,
@@ -169,7 +217,7 @@ bool marvel_stock_body_pairs(const MarvelBodyPairCache *c,const MarvelBodyPairOp
         MarvelBodyPairItem *a=c->needs_test.item[i];
         if (!a) continue;
         MarvelSoloBody *p=a->body;
-        if (!p) return false;
+        if (!p||!a->motion) return false;
         const unsigned mask=p->mask;
         if (!p->enabled||!mask) continue;
 
@@ -178,7 +226,7 @@ bool marvel_stock_body_pairs(const MarvelBodyPairCache *c,const MarvelBodyPairOp
         if (!finite_xyz(search)||!finite_xyz(work)) return false;
         MarvelRingPoint move={search.x-work.x,search.y-work.y,search.z-work.z};
         int qa[2];
-        if (!finite_xyz(move)||!quadrant(a,search,rect,qa,ops,ctx)) return false;
+        if (!finite_xyz(move)||!rect_ok(rect)||!marvel_stock_rigid_body_get_quadrant(p,a->motion,qa)) return false;
 
         for (unsigned axis=0;axis<2;++axis) {
             const bool on_y=axis==0;
@@ -191,13 +239,13 @@ bool marvel_stock_body_pairs(const MarvelBodyPairCache *c,const MarvelBodyPairOp
                     MarvelBodyPairItem *b=list->item[j];
                     if (!b) continue;
                     MarvelSoloBody *other=b->body;
-                    if (!other) return false;
+                    if (!other||!b->motion) return false;
                     const unsigned type=other->type;
                     if (!other->enabled||!type||other==p) continue;
                     const MarvelRingRect br=other->box;
                     const MarvelRingPoint bp=other->p;
                     int qb[2];
-                    if (!finite_xyz(bp)||!quadrant(b,bp,br,qb,ops,ctx)) return false;
+                    if (!finite_xyz(bp)||!rect_ok(br)||!marvel_stock_rigid_body_get_quadrant(other,b->motion,qb)) return false;
                     if (!in_near_quadrants(qa,qb,rect,br)||!(mask&type)) continue;
                     ++stats->tested;
                     const Depth d=overlap(search,rect,bp,br);
@@ -226,8 +274,7 @@ bool marvel_stock_body_pairs(const MarvelBodyPairCache *c,const MarvelBodyPairOp
             }
         }
         work.z+=move.z;
-        if (!finite_xyz(work)) return false;
-        p->p=work; /* native canonical displacement position */
+        if (!marvel_stock_rigid_body_set_position(p,a->motion,work)) return false;
         if (a->owner&&a->main_owner_body&&
             (!ops->publish_owner_position||!ops->publish_owner_position(ctx,a,work)))
             return false;

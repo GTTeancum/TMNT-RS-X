@@ -1,5 +1,6 @@
 #include "stock_displacement.h"
 #include <math.h>
+#include <limits.h>
 
 static const MarvelRingPoint one={1.0f,1.0f,1.0f};
 
@@ -65,6 +66,42 @@ void marvel_stock_apply_gravity(MarvelStockDisplacement *s,bool owner_allows,
     s->acceleration_factor=acceleration_factor;
     s->max_speed_factor=max_speed_factor;
     s->gravity_modified=true;
+}
+
+void marvel_stock_rigid_body_note_position(MarvelStockDisplacement *s,MarvelRingPoint old,
+                                           MarvelRingPoint next)
+{
+    if (s&&!s->invalid_quadrant)
+        s->invalid_quadrant=fabsf(old.x-next.x)>0x1p-149f || fabsf(old.y-next.y)>0x1p-149f;
+}
+bool marvel_stock_rigid_body_set_position(MarvelSoloBody *b,MarvelStockDisplacement *s,MarvelRingPoint p)
+{
+    if (!b||!s||!finite_v(p)) return false;
+    marvel_stock_rigid_body_note_position(s,b->p,p);
+    b->p=p;
+    return true;
+}
+static bool quadrant_axis(float p,int32_t *out)
+{
+    if (!isfinite(p)||(double)p<INT32_MIN||(double)p>INT32_MAX) return false;
+    int32_t n=(int32_t)p;
+    *out=n>=0?n/256:(int32_t)(-((-(int64_t)n+255)/256));
+    return true;
+}
+bool marvel_stock_rigid_body_get_quadrant(const MarvelSoloBody *b,MarvelStockDisplacement *s,int xy[2])
+{
+    if (!b||!s||!xy) return false;
+    if (s->invalid_quadrant) {
+        int32_t x,y;
+        if (!quadrant_axis(b->p.x+(float)b->box.x+(float)(b->box.w/2),&x)||
+            !quadrant_axis(b->p.y+(float)b->box.y+(float)(b->box.h/2),&y))
+            return false;
+        s->quadrant_x=x;
+        s->quadrant_y=y;
+        s->invalid_quadrant=false;
+    }
+    xy[0]=(int)s->quadrant_x;xy[1]=(int)s->quadrant_y;
+    return true;
 }
 
 bool marvel_stock_rigid_body_tick(MarvelSoloBody *b,MarvelStockDisplacement *s,float dt)

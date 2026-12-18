@@ -188,6 +188,7 @@ bool marvel_stock_stage01_sweep(MarvelSoloBody *b,MarvelStockDisplacement *motio
     if (b->wall_bound_y&&(b->collide_with_tiles&131u))
         borders(&p.y,T,T+H,(float)((int)l->height*scale),&b->terrain_collision.y,&b->terrain_flags);
     if (!v_ok(p)) return false;
-    b->p=b->intermediate=p;
+    if (!marvel_stock_rigid_body_set_position(b,motion,p)) return false;
+    b->intermediate=b->p;
     return op->publish_owner_position_if_same_body(op->actor,b);
 }

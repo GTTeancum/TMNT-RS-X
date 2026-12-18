@@ -7,6 +7,7 @@
 #include "stock_stage01_terrain_sweep.h"
 #include "stock_scene_camera_collision.h"
 #include "stock_body_links.h"
+#include "stock_body_pairs.h"
 #include "stock_attack_pass.h"
 #include "opening_hud_receipts.h"
 
@@ -19,7 +20,9 @@ typedef struct MarvelStockStage01SceneServices {
     MarvelWorldDispatch remaining_phase;
     bool (*native_tile_layers_before_go)(void *,MarvelWorldPhase,float);
     bool (*native_playfield_after_go)(void *,MarvelWorldPhase,float);
-    size_t (*active_body_count)(void *); /* live source CollisionManager cache */
+    /* Must expose the same retained ordered body cache drained by the
+     * scene at CAPTURE_CACHE. An independent actor-list view is rejected. */
+    size_t (*active_body_count)(void *);
     bool (*active_body)(void *,size_t,MarvelSoloBody **,MarvelStockDisplacement **);
     bool (*active_body_terrain)(void *,size_t,MarvelStockTerrainSweepOps *);
     bool (*read_physical_camera)(void *,MarvelStockPhysicalCamera *);
@@ -34,6 +37,10 @@ typedef struct MarvelStockStage01SceneRuntime {
     MarvelStockStage01SceneServices native;
     MarvelStockLayerOps layer;
     MarvelStockBodyLinkOps rigid_links;
+    MarvelBodyPairOps rigid_pairs;
+    MarvelStockPendingBodies pending_bodies;
+    MarvelBodyPairCache body_cache;
+    MarvelBodyPairStats body_pair_stats;
     MarvelStockLayerTickOrder next_tick;
     MarvelStockAttackDrainOps attack_drain;
     const MarvelStockAttackOps *attack_ops;
@@ -43,6 +50,14 @@ typedef struct MarvelStockStage01SceneRuntime {
     MhdDamageDisplay *damage_display;
     bool failed;
 } MarvelStockStage01SceneRuntime;
+
+/* Native object/displacement setters call this on actual invalidation, at
+ * the original site, not by rescan or at a fabricated render boundary. */
+bool marvel_stock_stage01_scene_invalidate_body(MarvelStockStage01SceneRuntime *,MarvelBodyPairItem *,
+                                                bool disable_invalidate,bool owner_found_in_scene);
+size_t marvel_stock_stage01_scene_active_body_count(const MarvelStockStage01SceneRuntime *);
+bool marvel_stock_stage01_scene_active_body(const MarvelStockStage01SceneRuntime *,size_t,
+                                            MarvelSoloBody **,MarvelStockDisplacement **);
 
 /* One original Scene2d visit once Stage.Init/Reset and actual typed actor
  * construction have succeeded. No separate mock path or ready timer. */
