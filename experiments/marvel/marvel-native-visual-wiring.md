@@ -47,3 +47,14 @@ original colon split and managed enum parser on an already trusted decoded
 string. It preserves original fallback state zero, successfully parsed signed
 numeric values, and absence versus empty anchor. It does not decode opaque
 bytes or guess the native handler; that remains a separate proof.
+
+Typed CombatReaction state 5 reaches Player after inherited handling and
+means the authored move landed; it does not check physical grounding. The
+[optional Dodge latch](marvel_native_dodge_latch.h) stores it per live actor
+and writes native MaxSpeed.X, and authored acceleration only in the actual
+Marvel Dodge state. A genuine successful Tackle input sets the other latch;
+the real Dodge owner reads both after synchronous attack-arming callbacks.
+It owns any speed/direction changes and actual state transition. Numeric
+managed Dodge/Tackle IDs cannot substitute for the native PlayerState enum.
+Unlike a floor-contact approximation this leaves native collisions, animation
+dispatch, and ordinary move-end owners unchanged.
