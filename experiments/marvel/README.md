@@ -1,6 +1,6 @@
 # Marvel Cosmic Invasion: original Xbox investigation
 
-This is a separate Marvel experiment, not a TMNT feature. No build target here yet. Keep TMNT gameplay, build tooling, save format, and release branches unchanged. The working branch is `dot-b/marvel-re`; do not merge this scaffold into a TMNT release.
+This is a separate Marvel experiment, not a TMNT feature. No playable Xbox game target here yet. Keep TMNT gameplay, build tooling, save format, and release branches unchanged. The working branch is `dot-b/marvel-re`; do not merge this scaffold into a TMNT release.
 
 ## Integration findings
 
@@ -32,6 +32,23 @@ The owned-data suite requires Python 3, `libarchive.so.13` and a compatible priv
 ## Xbox link check
 
 With the prepared pinned nxdk at `848bc0e9b4cfbc07905b95acd63d7a08f82f89dc`, working Clang/LLD on PATH, and Python 3, run `NXDK_DIR=/path/to/nxdk bash build_xbox_smoke.sh`. It compiles synthetic test entries, links only original Marvel test objects and the SDK, and validates the XBE format in a private temp directory. The result has no game assets, controls, or TMNT objects. Building it does not launch or boot-test it.
+
+## Xbox encounter fixture
+
+With the same prepared nxdk and Clang/LLD, `bash build_xbox_viewer.sh --encounter` links a fixed-camera input fixture, not a playable mission. Use your own compatible PC archive to generate the separate private sidecars. From this directory, point `XBE_DIR` at the temporary directory printed by the build script:
+
+```sh
+umask 077
+work=$(mktemp -d)
+mkdir "$XBE_DIR/marvel"
+python3 recover_combat.py "$MCI_ARCHIVE" > "$work/combat.json"
+python3 pack_encounter_sidecars.py "$MCI_ARCHIVE" "$work/combat.json" "$XBE_DIR/marvel" --walk
+python3 recover_stage_backdrop.py "$MCI_ARCHIVE" "$XBE_DIR/marvel/ground.mvg"
+```
+
+The encounter package builder needs Pillow in addition to the host runner's dependencies. Keep `default.xbe`, the generated sidecars, and any disc image private. The XBE reads its sidecars from `D:\\marvel` in read-only mode, with no writes to the save volume. The required files are `frames.mvf` and `encounter.mvc`; optional `walk.mvw` and `ground.mvg` supply the authored spawn/walk settings and first New York street crop. Without them, the fixture uses a plain floor and starts within strike range.
+
+The fixture maps **X** to the first basic attack, **LT release** to the clean hero swap, and left/right stick or D-pad to the optional horizontal walk. It displays idle poses during walking. Walking has no world/body collisions, no vertical movement, and no scrolling camera; the enemy is a fixed target. The XBE links and its private disc has been read back byte-for-byte, but DVD reading, display and controller input have not been boot-tested.
 
 ## Build and data isolation
 
