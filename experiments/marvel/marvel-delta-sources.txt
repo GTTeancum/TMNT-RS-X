@@ -25,6 +25,7 @@ marvel_delta_vault.c
 marvel_direct_shield_policy.c
 marvel_effective_damage_provider.c
 marvel_enemy_attack_instance_clock.c
+marvel_enemy_attack_picker.c
 marvel_enemy_should_fly.c
 marvel_flight_delta.c
 marvel_fixed_hero_slot.c
