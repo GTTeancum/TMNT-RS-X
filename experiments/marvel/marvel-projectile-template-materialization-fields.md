@@ -14,3 +14,11 @@ Pinned native projection tools/pack_level.py:708–722 builds LvlProjectile only
 
 
 The [optional scalar checker](marvel_projectile_common_projection_check.h) verifies this intersection on an already genuine native row, not class or materialization.
+
+The [prep pool join](marvel_shot_projectile_pool_prep_join.h) rejects an
+unproven typed class, truncated key, overlapping rows or mismatched physical
+members. In pinned main, the existing extractor reports each source pool key
+and template, but pack_level.py omits ShotProjectile from its projectile
+whitelist and loses accepted source GUID/locator provenance in LvlPool and
+LvlObject. Neither toggling the whitelist nor using class zero establishes
+a real Marvel pool. No native projectile is newly admitted by this checker.

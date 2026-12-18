@@ -10,5 +10,8 @@ marvel_flight_settings_projection.c
 # Managed exporter helper (not a native runtime translation unit):
 # MarvelAnimationBinding.cs
 # MarvelCombatReactionValue.cs
+# MarvelCharacterSelectionGeometry.cs
 # Prep-only first-frame message witness projection:
 # marvel_attack_first_frame_project.h
+# Prep-only optional verifier of the actual emitted ShotProjectile pool:
+# marvel_shot_projectile_pool_prep_join.h
