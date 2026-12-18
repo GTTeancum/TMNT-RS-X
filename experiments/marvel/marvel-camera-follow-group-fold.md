@@ -1,5 +1,14 @@
 # FollowGroup: original camera target selection and reduction
 
+**Experimental reference only, not a retail launch dependency.** The
+owned retail BeatEmUpCamera projection getter reads the cheat value;
+the shipped getter returns 0 (LineDrag). FollowGroup is a separate mode
+present in source, not an authored camera field or the normal route.
+Keep its reducer out of product runtime selection. The ordinary camera
+target registration and per-hero eligibility findings still apply at
+their own source sites.
+
+
 The original registers the actual Player actor on Reset, removes that
 reference on its real removal/Uninit, and clears the camera's list on
 camera reset/disable. Swapping changes eligibility, not list membership.

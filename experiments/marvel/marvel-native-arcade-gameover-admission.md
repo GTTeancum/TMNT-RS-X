@@ -72,3 +72,7 @@ ownership remains upstream; never execute this in a second loop.
    registered count == spawner count, or native attempted-latch presets.
 
 Source-only; no builds, tests, export, game execution, patch application or push.
+
+[Continue and respawn edges](marvel-arcade-continue-respawn-edges.md)
+separate ordinary reserve takeover, paid in-place reselection and
+same-stage restart, and trace the shared earned-credit producer.
