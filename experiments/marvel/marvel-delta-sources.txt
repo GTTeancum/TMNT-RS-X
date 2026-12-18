@@ -17,6 +17,7 @@ marvel_flight_delta.c
 marvel_fixed_hero_slot.c
 marvel_health_attachment.c
 marvel_hero_energy.c
+marvel_hero_unlock_notice.c
 marvel_hero_roster_lookup.c
 marvel_message_boundary.c
 marvel_mission_gate.c

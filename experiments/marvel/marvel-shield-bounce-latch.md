@@ -23,7 +23,7 @@ body and rendering remain unchanged.
   steers toward actual target or moving owner with current speed
   magnitude and catches its owner at strict 3D distance below 18.
   Hammer uses retained initial throw speed and a separate spin/return
-  phase, and catches at projected 2D distance at most 30. Burst adds
+  phase, and catches at ground-plane XY distance at most 30. Burst adds
   trail lifetime around the existing Shot phases, not another return
   scheduler. No subtype is interchangeable with the plain Shot or
   native Boomerang.
@@ -32,3 +32,9 @@ No new target selector, per-hero scheduler, packet or concrete
 Shield materialization. Enable only after the verified class,
 inherited phases, and actual field/target providers exist. No builds
 or tests.
+
+The original Enemy query uses a scene-owned type cache populated at the
+first actual query after reset, including queries by other systems. In
+ordinary runtime, object addition and removal need not invalidate that
+cache. An uncached native object scan at bounce time cannot be assumed
+to see the same ordered references, even with correct live filters.
