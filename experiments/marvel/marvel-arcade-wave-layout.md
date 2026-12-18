@@ -8,3 +8,8 @@ Source: Game.exe CameraBlockTrigger.GetCurrentDifficulty, ResetWave, PostReset/P
 4. Native base source/camblock.c has currentDifficulty(Scene.playerCount), blockPostReset assigns b->difficulty and resetWaves reads it, then runState(CAMBLOCK_ACTIVATING, enter) assigns it again. The existing field in active states and normal selector are reusable. A future opt-in product seam should pass a temporary bit into the existing reset routine without assigning b->difficulty in product PostReset/Regain, and update the real field only on actual Activating entry. Current native Scene.playerCount isn't PlayerManager registered occupancy; use actual typed active settings and registry, not a fallback from visible players. Native TMNT keeps both existing paths unaffected. The current provider isn't wired and does not justify a synthetic override.
  
 marvel_arcade_wave_layout.[ch] uses neutral existing-provider callbacks only. The phase adapter routes the computed bit to actual ResetWave temporary input or actual block latch, never stores its own shadow tier and never replaces wave selection. Unavailable provider returns unavailable, not inferred defaults. No builds, tests, exports, playback or push.
+
+The [native phase splice](marvel-native-wave-layout-bind-gate.md) must
+receive a real registered-session view before every room's reset.
+Native active actors do not yet exist at that point and are not the
+original registered-player count.
