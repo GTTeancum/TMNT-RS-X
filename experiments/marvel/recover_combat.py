@@ -172,11 +172,13 @@ def main():
    if stat['projectile_steps']!=0 or stat['multihit_count'] or stat['multihit_infinite']:
     raise ParseError('attack outside single-hit melee recovery fixture')
    anim,info=read_anim(data[animation_file])
-   expected=['Idle',stat['normal']['start'],'Hitstun']
-   if name=='cap':expected+=['IdleShield','Attack1Shield']
+   required=['Idle',stat['normal']['start'],'Hitstun']
+   if name in ('spider','cap'):required+=['Walkstart','Walk']
+   if name=='cap':required+=['IdleShield','Attack1Shield','WalkstartShield','WalkShield']
+   expected=required
    out[name]=dict(attack=stat,atlas=dict(base_texture_count=info[0],palette_names=info[1],palette_file=info[2],
         textures=info[3]),animations={n:anim[n] for n in expected if n in anim})
-   if any(n not in out[name]['animations'] for n in expected[:3]):
+   if any(n not in out[name]['animations'] for n in required):
     raise ParseError(f'{name}: required clip missing')
   print(json.dumps(out,indent=2))
   return 0
