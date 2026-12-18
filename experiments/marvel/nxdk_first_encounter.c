@@ -74,6 +74,28 @@ done:
     return fixture;
 }
 
+#define WALK_FILE "D:\\marvel\\walk.mvw"
+
+static int open_walk(MarvelEncounterFixture *f)
+{
+    FILE *fp = fopen(WALK_FILE, "rb");
+    if (!fp)
+        return errno == ENOENT ? 0 : -1;
+    uint8_t b[40];
+    bool valid = fread(b, 1, sizeof b, fp) == sizeof b &&
+                 !memcmp(b, "MVW1", 4) && u16le(b+4) == 1 && !u16le(b+6) &&
+                 fgetc(fp) == EOF && !ferror(fp);
+    fclose(fp);
+    if (!valid)
+        return -1;
+    MarvelFixtureWalkConfig walk = {
+        mvc_i32(b+8), mvc_i32(b+12), mvc_i32(b+16), mvc_i32(b+20),
+        {mvc_float(b+24), mvc_float(b+28)},
+        {mvc_float(b+32), mvc_float(b+36)}
+    };
+    return marvel_first_encounter_enable_walk(f, walk) ? 1 : -1;
+}
+
 enum { GROUND_W = 480, GROUND_H = 270 };
 #define GROUND_FILE "D:\\marvel\\ground.mvg"
 
@@ -122,6 +144,29 @@ static void meter(uint32_t *fb, int x, int y, int hp, uint32_t c)
             fb[j*SCREEN_W+x+i] = i < filled ? c : 0xff101724u;
 }
 
+static void blit_hero(uint32_t *fb, const Frame *frame, int x, int y, bool flipped)
+{
+    if (!flipped) {
+        blit(fb, frame, x, y);
+        return;
+    }
+    const int left = x - (int)frame->w - frame->x;
+    for (unsigned row = 0; row < frame->h; ++row) {
+        int dy = y + frame->y + (int)row;
+        if ((unsigned)dy >= SCREEN_H)
+            continue;
+        for (unsigned col = 0; col < frame->w; ++col) {
+            int dx = left + (int)col;
+            if ((unsigned)dx >= SCREEN_W)
+                continue;
+            const uint8_t *p = frame->rgba + 4*(row*frame->w+frame->w-1-col);
+            if (p[3])
+                fb[(unsigned)dy*SCREEN_W+(unsigned)dx] =
+                    0xff000000u | (uint32_t)p[0]<<16 | (uint32_t)p[1]<<8 | p[2];
+        }
+    }
+}
+
 static void draw_encounter(uint32_t *fb, const Frame *frames, size_t attacks,
         const MarvelEncounterFixture *f, MarvelFixtureWitness w, const uint32_t *ground)
 {
@@ -132,7 +177,7 @@ static void draw_encounter(uint32_t *fb, const Frame *frames, size_t attacks,
     const MarvelHeroSlot *hero = &f->team.heroes[w.active_hero];
     size_t bug = attacks + (w.victim_hp < 100 ? 2 : 1);
     size_t player = w.active_hero ? attacks+3 : (w.attacking ? w.attack_frame+1 : 0);
-    int base_x = 120, base_y = 177;
+    int base_x = 120, base_y = f->walk_enabled ? 300 - f->walk.start_y : 177;
     if (ground) {
         const int left = (SCREEN_W - GROUND_W) / 2;
         const int top = (SCREEN_H - GROUND_H) / 2;
@@ -140,10 +185,10 @@ static void draw_encounter(uint32_t *fb, const Frame *frames, size_t attacks,
             memcpy(fb+(top+y)*SCREEN_W+left, ground+y*GROUND_W, GROUND_W*sizeof *fb);
         base_x = left;
         /* Place controlled fixture feet on the authored Y=209 street line. */
-        base_y = top + (209 - 123);
+        base_y = f->walk_enabled ? top : top + (209 - 123);
     }
     blit(fb, &frames[bug], base_x+f->config.victim_x, base_y+f->config.victim_y);
-    blit(fb, &frames[player], base_x+(int)hero->x, base_y+(int)hero->y);
+    blit_hero(fb, &frames[player], base_x+(int)hero->x, base_y+(int)hero->y, hero->facing_left);
     meter(fb, 180, 70, w.hero_hp, w.active_hero ? 0xff59aff0u : 0xffe75462u);
     meter(fb, 365, 70, w.victim_hp, 0xffdfa141u);
     XVideoFlushFB();
@@ -165,6 +210,10 @@ int main(void)
         debugPrint("Marvel fixture: %s\n", error ? error : "invalid private encounter sidecar");
         for (;;) Sleep(100);
     }
+    if (open_walk(f) < 0) {
+        debugPrint("Marvel fixture: invalid walking sidecar\n");
+        for (;;) Sleep(100);
+    }
     uint32_t *ground = NULL;
     if (open_ground(&ground) < 0) {
         debugPrint("Marvel fixture: invalid optional ground sidecar\n");
@@ -184,6 +233,8 @@ int main(void)
     double acc = 1.0 / 60.0;
     MarvelFixtureWitness old = {0};
     bool drawn = false;
+    int old_x = 0;
+    bool old_facing = false;
     for (;;) {
         static SDL_Event event;
         while (SDL_PollEvent(&event)) {}
@@ -196,6 +247,7 @@ int main(void)
         }
         if (!pad)
             pad = find_pad();
+        int direction = 0;
         if (pad) {
             bool x = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_X) != 0;
             /* Prototype threshold; Xbox-style action matches retail. */
@@ -210,6 +262,11 @@ int main(void)
                 swap_released |= !lt && was_swap;
                 was_attack = x;
                 was_swap = lt;
+                int ax = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX);
+                int dpad = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) -
+                           SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+                int combined = (ax > 16384) - (ax < -16384) + dpad;
+                direction = (combined > 0) - (combined < 0);
             }
         }
         uint32_t now = SDL_GetTicks(), delta = now - last;
@@ -218,19 +275,27 @@ int main(void)
         while (acc >= 1.0 / 60.0) {
             MarvelFixtureWitness w;
             acc -= 1.0 / 60.0;
+            if (f->walk_enabled && !marvel_first_encounter_walk(f, direction, 1.0f/60.0f)) {
+                debugPrint("Marvel walking fixture failed\n");
+                for (;;) Sleep(100);
+            }
             if (!marvel_first_encounter_tick(f, 1.0f/60.0f, attack_edge,
                     swap_pressed, was_swap, swap_released, &w)) {
                 debugPrint("Marvel fixture state failed\n");
                 for (;;) Sleep(100);
             }
             attack_edge = swap_pressed = swap_released = false;
-            if (!drawn || old.active_hero != w.active_hero ||
+            int hero_x = (int)f->team.heroes[w.active_hero].x;
+            bool facing = f->team.heroes[w.active_hero].facing_left;
+            if (!drawn || old_x != hero_x || old_facing != facing || old.active_hero != w.active_hero ||
                     old.attacking != w.attacking || old.attack_frame != w.attack_frame ||
                     old.victim_hp != w.victim_hp || old.hero_hp != w.hero_hp) {
                 draw_encounter(fb, frames, attacks, f, w, ground);
                 drawn = true;
             }
             old = w;
+            old_x = hero_x;
+            old_facing = facing;
         }
         Sleep(4);
     }
