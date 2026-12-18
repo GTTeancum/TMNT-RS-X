@@ -1,8 +1,8 @@
-/* Integration excerpt only. Include after native combat/character and the
- * Marvel event API, in an opted-in product producer translation unit. This
+/* Integration excerpt only. Include after native combat/character and
+ * both Marvel objective event headers in an opted-in producer unit. This
  * file doesn't bind listeners or replace TMNT's existing Challenge path. */
 
-typedef bool (*MarvelObjectiveAttackKey)(void *,const AttackStats *,MarvelCookedGuid *);
+typedef bool (*MarvelObjectiveAttackKey)(void *,const AttackStats *,MarvelExtId *);
 
 /* Marvel AttackResultEx.DidDamage is base Hurt or extension Knockdown/Juggle.
  * Do not reuse TMNT's wider attackResultDidDamage, or test raw HP change. */

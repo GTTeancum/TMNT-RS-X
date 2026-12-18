@@ -1,7 +1,7 @@
 #ifndef MARVEL_OBJECTIVE_ATTACK_MATCH_H
 #define MARVEL_OBJECTIVE_ATTACK_MATCH_H
 
-#include "cooked_stage_list.h"
+#include "marvel_objective_record_view.h"
 
 typedef enum MarvelObjectiveAttackMatch {
     MARVEL_OBJECTIVE_ATTACK_UNSUPPORTED,
@@ -14,7 +14,7 @@ typedef enum MarvelObjectiveAttackMatch {
  * event's AttackStats.ID, or NULL when no AttackStats exists. It is neither
  * the per-damage AttackID nor a special-cast ID or the UI's attack name.
  * Caller retains story/terminal/event, target, provenance and dedup gates. */
-MarvelObjectiveAttackMatch marvel_objective_match_attack(const MarvelCookedStageChallenge *,
-                                                          const MarvelCookedGuid *attack_stats_id);
+MarvelObjectiveAttackMatch marvel_objective_match_attack(const MarvelExtObjective *,
+    const MarvelExtObjectiveResources *,const MarvelExtId *attack_stats_id);
 
 #endif

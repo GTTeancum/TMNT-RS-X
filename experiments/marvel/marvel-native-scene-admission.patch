@@ -1,0 +1,48 @@
+--- a/source/scene.c
++++ b/source/scene.c
+@@ -74,10 +74,10 @@
+ 	s->objectCount--;
+ }
+ 
+-void sceneAdd(Scene* s, SceneObject* o)
++static bool sceneAddWithSeatView(Scene* s, SceneObject* o, bool publishSeatView)
+ {
+ 	if (s->objectCount >= SCENE_MAX_OBJECTS)
+-		return;
++		return false;
+ 	s->staticBodies = NULL; // (the collision pass's list: out of date)
+ 	o->index = s->objectCount;
+ 	s->objectInfo[s->objectCount] = infoOf(o);
+@@ -88,8 +88,19 @@
+ 	}
+ 	if (!s->started)
+ 		s->level[s->levelCount++] = o;
+-	if (o->kind == OBJ_PLAYER && s->playerCount < SCENE_MAX_PLAYERS)
++	if (publishSeatView && o->kind == OBJ_PLAYER && s->playerCount < SCENE_MAX_PLAYERS)
+ 		s->players[s->playerCount++] = (struct Player*)o;
++	return true;
++}
++
++void sceneAdd(Scene* s, SceneObject* o)
++{
++	(void)sceneAddWithSeatView(s, o, true);
++}
++
++bool sceneAddBodyOnly(Scene* s, SceneObject* o)
++{
++	return sceneAddWithSeatView(s, o, false);
+ }
+ 
+ void sceneAddTransient(Scene* s, SceneObject* o)
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -325,6 +325,9 @@
+ void sceneInit(Scene* s, StageCamera* camera, const CollisionMap* map, const AttackList* attacks);
+ void sceneFree(Scene* s);
+ void sceneAdd(Scene* s, SceneObject* o);
++// Admit a real body to the same actor lists without publishing it as a new
++// controlling seat. Call once from a product that owns its own seat view.
++bool sceneAddBodyOnly(Scene* s, SceneObject* o);
+ // Scene2d.AddGameObject of an object not saved with the stage (a SelfTriggerHazard's trigger): at the list's end.
+ void sceneAddTransient(Scene* s, SceneObject* o);
+ // Scene2d.RemoveGameObject (uninit: inactive); nothing if it isn't in the list.
