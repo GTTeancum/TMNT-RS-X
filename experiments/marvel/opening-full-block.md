@@ -50,3 +50,17 @@ Linux advances all six foes and verifies actual SDL framebuffer readback at
 each step. The diagnostic Xbox image links and the staged files verify after
 XISO extraction. Neither completion proves retail accuracy or an Xbox boot.
 Keep the staged XBE, art, and collision data private.
+
+For deterministic regression rather than adaptive play, record the exact
+mapped controller samples once, then replay them without target selection.
+The private tape records checksums, not pixels. The replay compares mapped
+input, native state and rendered framebuffer checksums every tick and fails
+at the first divergence:
+
+```sh
+SDL_VIDEODRIVER=dummy bash run_opening_live.sh OWNED.7z /tmp/opening-private.json --full-block --record-tape /tmp/new-private.mot
+SDL_VIDEODRIVER=dummy bash run_opening_live.sh OWNED.7z /tmp/opening-private.json --full-block --replay-tape /tmp/new-private.mot
+```
+
+An altered digest and a truncated tape are expected to fail. This proves
+single-platform repeatability, not Xbox/Linux floating-point equivalence.

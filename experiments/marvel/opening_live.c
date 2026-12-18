@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 /* Host-only live presentation of the true _020 native opening runtime.
  * Simulation and asset pixels stay separate. Not the original cutscene/HUD. */
 #include "opening_runtime.h"
@@ -7,6 +8,8 @@
 
 #include <SDL.h>
 #include <inttypes.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +18,7 @@
 #ifndef OPENING_PAINT_FROM_PIPE
 #include "opening_paint.h"
 #include "opening_terrain_io.h"
+#include "opening_tape.h"
 #endif
 
 enum { W=OPENING_PAINT_W,H=OPENING_PAINT_H,MAX_TICKS=4500 };
@@ -62,17 +66,19 @@ static void change(Keys *k, bool *bank, int i, bool down)
 
 /* One press is queued as a light tap; rubber-banding a held physical key into
  * a heavy strike is outside this runtime. Movement uses the real held state. */
-static void poll(Keys *k,SDL_GameController **gp)
+static void poll(Keys *k,SDL_GameController **gp,bool injected_only)
 {
     SDL_Event e;
     while(SDL_PollEvent(&e)) {
         if(e.type==SDL_QUIT) k->stop=true;
+        if(injected_only&&e.type!=SDL_KEYDOWN&&e.type!=SDL_KEYUP) continue;
         if(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_FOCUS_LOST){
             memset(k->k,0,sizeof k->k);
             memset(k->p,0,sizeof k->p);
             k->tap=false;
         }
         if(e.type==SDL_KEYDOWN || e.type==SDL_KEYUP) {
+            if(injected_only&&e.key.windowID!=0) continue;
             if(!e.key.repeat) change(k,k->k,keyboard(e.key.keysym.sym),e.type==SDL_KEYDOWN);
             if(e.key.keysym.sym==SDLK_ESCAPE) k->stop=true;
         } else if(e.type==SDL_CONTROLLERDEVICEADDED && !*gp && SDL_IsGameController(e.cdevice.which)) {
@@ -90,10 +96,24 @@ static void poll(Keys *k,SDL_GameController **gp)
     }
 }
 
+static bool issue_keys(bool prev[5],const bool wanted[5])
+{
+    static const SDL_Keycode code[5]={SDLK_LEFT,SDLK_RIGHT,SDLK_UP,SDLK_DOWN,SDLK_x};
+    for(unsigned i=0;i<5;++i) if(prev[i]!=wanted[i]) {
+        SDL_Event ev={0};
+        ev.type=wanted[i]?SDL_KEYDOWN:SDL_KEYUP;
+        ev.key.state=wanted[i]?SDL_PRESSED:SDL_RELEASED;
+        ev.key.keysym.sym=code[i];
+        if(SDL_PushEvent(&ev)!=1) return false;
+        prev[i]=wanted[i];
+    }
+    return true;
+}
+
+
 static bool scripted(bool prev[5], const OpeningWitness *w,bool entered,bool injured,
                      bool continue_left,bool guard_received,bool full)
 {
-    static const SDL_Keycode code[5]={SDLK_LEFT,SDLK_RIGHT,SDLK_UP,SDLK_DOWN,SDLK_x};
     bool wanted[5]={0};
     if(full) {
         if(w->player_has_control&&!w->hit_frozen&&w->row!=OPENING_ROW_FIRST_DROP) {
@@ -121,29 +141,50 @@ static bool scripted(bool prev[5], const OpeningWitness *w,bool entered,bool inj
         else if(x<18) wanted[LEFT]=true;
         else wanted[ATTACK]=!prev[ATTACK];
     }
-    for(unsigned i=0;i<5;++i) if(prev[i]!=wanted[i]) {
-        SDL_Event ev={0};
-        ev.type=wanted[i]?SDL_KEYDOWN:SDL_KEYUP;
-        ev.key.state=wanted[i]?SDL_PRESSED:SDL_RELEASED;
-        ev.key.keysym.sym=code[i];
-        if(SDL_PushEvent(&ev)!=1) return false;
-        prev[i]=wanted[i];
-    }
-    return true;
+    return issue_keys(prev,wanted);
+}
+
+static bool tape_keys(bool prev[5],uint8_t bits)
+{
+    OpeningInput in;
+    if(!opening_tape_input(bits,&in)) return false;
+    const bool wanted[5]={in.horizontal<0,in.horizontal>0,in.vertical<0,in.vertical>0,in.attack_pressed};
+    return issue_keys(prev,wanted);
+}
+
+static bool save_private_tape(const char *path,const OpeningTape *t)
+{
+    int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+    if(fd<0) return false;
+    FILE *f=fdopen(fd,"wb");
+    if(!f) {close(fd);(void)remove(path);return false;}
+    bool ok=opening_tape_write(f,t);
+    if(fclose(f)) ok=false;
+    if(!ok) (void)remove(path);
+    return ok;
 }
 
 int main(int argc,char **argv)
 {
-    if(argc<3||argc>6) return fprintf(stderr,"Usage: opening-live ART TERRAIN [--auto] [--frames] [--continuation|--guard-demo|--full-block]\n"),2;
-    bool automated=false,raw=false,continuation=false,guard=false,full=false;
+    if(argc<3) return fprintf(stderr,"Usage: opening-live ART TERRAIN [--auto] [--frames] [--continuation|--guard-demo|--full-block] [--record-tape PATH|--replay-tape PATH|--pipe-tape]\n"),2;
+    bool automated=false,raw=false,continuation=false,guard=false,full=false,pipe_tape=false;
+    const char *record_path=NULL,*replay_path=NULL;
     for(int i=3;i<argc;++i) {
         if(!strcmp(argv[i],"--auto")) automated=true;
         else if(!strcmp(argv[i],"--frames")) raw=true;
         else if(!strcmp(argv[i],"--continuation")) continuation=true;
         else if(!strcmp(argv[i],"--guard-demo")) guard=true;
         else if(!strcmp(argv[i],"--full-block")) full=true;
+        else if(!strcmp(argv[i],"--pipe-tape")) pipe_tape=true;
+        else if(!strcmp(argv[i],"--record-tape")&&i+1<argc&&!record_path) record_path=argv[++i];
+        else if(!strcmp(argv[i],"--replay-tape")&&i+1<argc&&!replay_path) replay_path=argv[++i];
         else return 2;
     }
+    bool recording=record_path||pipe_tape;
+    if((int)!!record_path+(int)!!replay_path+(int)pipe_tape>1 ||
+        ((recording||replay_path)&&(!full||raw||sizeof(float)!=4)))
+        return fprintf(stderr,"choose exactly one full-block tape operation, without --frames\n"),2;
+    if(recording||replay_path) automated=true;
     int rc=1;
     OpeningRuntimeConfig cfg=private_config;
     OpeningTerrainStorage terrain_storage;
@@ -153,6 +194,7 @@ int main(int argc,char **argv)
         guard!=cfg.enable_reactive_guard||((int)continuation+(int)full+(int)guard)>1)
         return fprintf(stderr,"requested render mode differs from private build configuration\n"),2;
     OpeningRuntime *s=NULL;
+    OpeningTape *tape=NULL;
     Art *a=NULL;
     SDL_Window *win=NULL;
     SDL_Texture *target=NULL;
@@ -166,6 +208,16 @@ int main(int argc,char **argv)
         !(s=opening_runtime_create(&cfg))) {
         fprintf(stderr,"invalid private exact art or runtime configuration\n");
         goto done;
+    }
+    if(recording||replay_path) {
+        tape=calloc(1,sizeof *tape);
+        if(!tape) goto done;
+    }
+    if(replay_path) {
+        FILE *tf=fopen(replay_path,"rb");
+        if(!tf) {perror("private MOT1");goto done;}
+        bool ok=opening_tape_read(tf,tape);
+        if(fclose(tf)||!ok){fprintf(stderr,"invalid private MOT1 input tape\n");goto done;}
     }
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_TIMER|SDL_INIT_GAMECONTROLLER)) goto failed;
     win=SDL_CreateWindow("MCI native opening _020 (static Ground01 / light input test)",
@@ -202,13 +254,16 @@ int main(int argc,char **argv)
         if(now<deadline){SDL_Delay(1);continue;}
         if(now-deadline>hz*4) deadline=now;
         deadline+=hz;
-        if(automated) {
+        if(replay_path) {
+            if(ticks>=tape->count) {fprintf(stderr,"tape exhausted before camera release\n");goto done;}
+            if(!tape_keys(prev,tape->frame[ticks].buttons)) goto failed;
+        } else if(automated) {
             bool left=continuation&&first_clear&&voice1&&w.row==OPENING_ROW_FIRST_DROP&&
                 w.player_has_control&&left_ticks<8;
             if(left) ++left_ticks;
             if(!scripted(prev,&w,entered,injured,left,guard_tick!=0,full)) goto failed;
         }
-        poll(&k,&gp);
+        poll(&k,&gp,automated);
         if(k.stop){rc=automated?1:0;break;}
         const bool tap=k.tap&&!down_last&&w.player_has_control;
         if(!down_last) k.tap=false;
@@ -216,6 +271,11 @@ int main(int argc,char **argv)
         OpeningInput in={(k.k[RIGHT]||k.p[RIGHT])-(k.k[LEFT]||k.p[LEFT]),
             (k.k[DOWN]||k.p[DOWN])-(k.k[UP]||k.p[UP]),tap,tap};
         swing_edges+=tap;
+        uint8_t tape_bits=0;
+        if(tape&&!opening_tape_bits(in,&tape_bits)) goto done;
+        if(replay_path&&tape->frame[ticks].buttons!=tape_bits) {
+            fprintf(stderr,"SDL input diverged at tape tick %u\n",ticks+1);goto done;
+        }
         if(!finished && !opening_runtime_tick(s,in,true,&w)) {
             fprintf(stderr,"native tick %u: %s\n",ticks,opening_runtime_error(s));
             OpeningVec3 contact;unsigned id;
@@ -268,6 +328,15 @@ int main(int argc,char **argv)
         if(automated) {
             if(ticks>=MAX_TICKS){fprintf(stderr,"auto tick limit\n");goto done;}
             uint64_t sig=digest(readback);
+            if(tape) {
+                uint64_t witness=opening_tape_witness(&w);
+                if(recording) tape->frame[tape->count++]=(OpeningTapeFrame){witness,sig,tape_bits};
+                else if(tape->frame[ticks].witness!=witness||tape->frame[ticks].pixels!=sig) {
+                    fprintf(stderr,"MOT1 mismatch at tick %u (witness=%d pixels=%d)\n",ticks+1,
+                        tape->frame[ticks].witness!=witness,tape->frame[ticks].pixels!=sig);
+                    goto done;
+                }
+            }
             bool fresh=true;
             for(unsigned i=0;i<ticks;++i) if(seen[i]==sig){fresh=false;break;}
             seen[ticks]=sig;
@@ -343,6 +412,13 @@ int main(int argc,char **argv)
             fprintf(stderr,"PASS: %u live SDL frames, %u unique, visible hero/wall/drop1/drop2=%u/%u/%u/%u, both drops=%u, %u X edges, %u first-fight hits, later attacker mask=%x, first hash=%016" PRIx64 ", final hash=%016" PRIx64 ", elapsed %.3fs\n",
                 ticks,distinct,visible[1],visible[2],visible[3],visible[4],both,swing_edges,hits,later_attacks,
                 first_hash,roll,(double)(SDL_GetPerformanceCounter()-base)/(double)hz);
+            if(replay_path&&ticks!=tape->count) {
+                fprintf(stderr,"camera released before end of tape\n");goto done;
+            }
+            if(record_path&&!save_private_tape(record_path,tape)) {perror("write private MOT1");goto done;}
+            if(pipe_tape&&!opening_tape_write(stdout,tape)) {perror("write MOT1 stream");goto done;}
+            if(tape) fprintf(stderr,"MOT1 %s: %u exact controller samples and %u pairs of witness/frame hashes\n",
+                recording?"recorded":"open-loop replay matched",ticks,ticks);
             rc=0;
             break;
         }
@@ -361,5 +437,6 @@ done:
     SDL_Quit();
     opening_runtime_destroy(s);
     art_free(a);
+    free(tape);
     return rc;
 }

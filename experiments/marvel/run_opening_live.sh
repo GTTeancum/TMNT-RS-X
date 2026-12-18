@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 : "${NXDK_DIR:?Path to the installed SDK for SDL2 headers}"
 if (( $# < 2 )); then
-  printf '%s\n' 'Usage: run_opening_live.sh OWNED.7z PRIVATE_AUTHORED.json [--auto] [--frames] [--continuation|--guard-demo|--full-block] [--wide-terrain]' >&2
+  printf '%s\n' 'Usage: run_opening_live.sh OWNED.7z PRIVATE_AUTHORED.json [--auto] [--frames] [--continuation|--guard-demo|--full-block] [--wide-terrain] [--record-tape PATH|--replay-tape PATH|--pipe-tape]' >&2
   exit 2
 fi
 src=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -14,10 +14,15 @@ archive=$1; authored=$2; shift 2
 mode=()
 width=()
 launch=()
-for flag; do
+while (( $# )); do
+    flag=$1; shift
     case "$flag" in
         --continuation|--guard-demo|--full-block) mode+=("$flag"); launch+=("$flag");;
-        --auto|--frames) launch+=("$flag");;
+        --auto|--frames|--pipe-tape) launch+=("$flag");;
+        --record-tape|--replay-tape)
+            (( $# )) || { printf 'Missing tape path\n' >&2; exit 2; }
+            launch+=("$flag" "$1"); shift;;
+
         --wide-terrain) width=("$flag");;
         *) printf 'Unknown flag: %s\n' "$flag" >&2; exit 2;;
     esac
