@@ -55,3 +55,5 @@ session needed to enable this. Do not substitute a hero count, legacy
 save markers or a TMNT stage index.
 
 Not linked to the native build. No builds, tests, export or media.
+
+See the [native context handoff](marvel-native-arcade-context-dispatch.md) for the actual stage catalog, fade and credits ownership.
