@@ -111,3 +111,9 @@ Continue. The [typed melee scope decision](marvel-melee-damage-scope.md)
 keeps generic collision out of the port: provide live typed data to
 Marvel-specific readers such as Cosmic Hold instead of replacing the
 shared hit path.
+
+The [hero unlock rule](marvel-result-hero-unlock.md) is separate from
+TMNT's generic unlock scanner. On a successful result, the original
+callback updates each actual, unique registered profile before the later
+progress and XP handlers. No unlocked character is shown or saved by
+this rule itself.
