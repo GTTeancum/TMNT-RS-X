@@ -3,6 +3,7 @@
 
 #include "next_camera_wave.h"
 #include "next_eat_garbage.h"
+#include "next_enviro_city.h"
 #include "next_run_spawn.h"
 
 typedef uint64_t MarvelNextSceneId; /* nonzero, stable, generation-aware registry handle */
@@ -26,7 +27,7 @@ typedef enum MarvelNextWorldOp {
 
 typedef struct MarvelNextMemberView {
     bool resolved, active, start_active, authority;
-    bool enemy_active_in_wave, env_finished;
+    bool enemy_active_in_wave;
 } MarvelNextMemberView;
 
 /* Actual scene router supplies native asset/animator/collision/controller/FSM
@@ -53,12 +54,14 @@ typedef struct MarvelNextSceneOps {
     bool (*run_effect)(void *, MarvelNextSceneId, MarvelRunEffect);
     bool (*eat_effect)(void *, MarvelNextSceneId, MarvelEatEffect);
     bool (*prop_effect)(void *, MarvelNextSceneId, MarvelGarbageEffect);
-    /* Scoped real CutscenePlayer.Tick, not an estimated number of frames,
-     * with original audio initialization and normal action enumerator. */
-    bool (*env_outer_tick)(void *, MarvelNextSceneId, float dt);
+    /* Parsed owned source data and actual live audio/roster/base-actor hooks.
+     * bind_env uses the authored clip asset, not generated stub state. */
+    bool (*env_data)(void *, MarvelNextSceneId, MarvelEnviroData *);
+    bool (*env_ops)(void *, MarvelNextSceneId, MarvelEnviroOps *);
 } MarvelNextSceneOps;
 
 typedef enum MarvelNextActorPhase {
+    MARVEL_NEXT_SCENE_RESET, /* genuine initial object Reset, not a Tick */
     MARVEL_NEXT_CAM_WAIT_ENTER, MARVEL_NEXT_CAM_WAIT_EXIT,
     MARVEL_NEXT_HIDDEN_ENTER, MARVEL_NEXT_HIDDEN_EXIT,
     MARVEL_NEXT_SPAWNING_ENTER, MARVEL_NEXT_SPAWNING_EXIT,
@@ -75,6 +78,7 @@ typedef struct MarvelNextSceneBlock {
     MarvelNextCameraWave wave;
     MarvelEatGarbageBug eat;
     MarvelGarbageProp garbage;
+    MarvelEnviroCity enviro;
     MarvelRunSpawn run[MARVEL_NEXT_RUN_COUNT];
     MarvelNextSceneId id[MARVEL_NEXT_ROLE_COUNT], inactive[MARVEL_NEXT_INELIGIBLE_ROWS];
     MarvelNextSceneId block_id, garbage_id;
@@ -101,6 +105,11 @@ bool marvel_next_scene_block_tick(MarvelNextSceneBlock *, MarvelNextSceneId bloc
  * hurt toggles remain in world's real base state handlers. */
 bool marvel_next_scene_actor_phase(MarvelNextSceneBlock *, MarvelNextSceneId,
                                     MarvelNextActorPhase, float dt);
+/* Only the authored Enviro receiver here. #11 enables its real Active flag
+ * after ordinary GameObject2d.ProcessMessage; does not tick or start it. */
+bool marvel_next_scene_enviro_message(MarvelNextSceneBlock *, MarvelNextSceneId receiver,
+    MarvelNextSceneId sender, uint8_t message, uint8_t value);
+
 /* Actual accepted local damage result of Garbage_002, during separate
  * attack-box collision pass. Others are not touched. World supplies the
  * actual pending hit record and resolved DamageTaker death flag. */

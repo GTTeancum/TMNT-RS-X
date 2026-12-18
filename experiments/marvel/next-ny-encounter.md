@@ -73,3 +73,13 @@ multiplayer alternates. Actual camera authority/owner observes and
 releases separately. The composition still depends on real scene
 callbacks, native physics, audio readiness, registered actors and
 animator state. It has not been built or run.
+
+The authored Enviro controller is now a separate native source seam.
+It first waits for actual audio initialization. When its already
+registered actor receives its next eligible Idle Tick, it starts and
+exhausts the single optional voice action. On its following scheduled
+Playing Tick it becomes Finished. Voice playback duration is not a
+wave timer; with a valid matching Silver Surfer voice it still routes
+the real shared random call and actual indexed playback callback.
+The composition no longer accepts an invented Finished boolean from
+external audio timing. This code is unbuilt and unwired to devices.

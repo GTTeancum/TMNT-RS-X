@@ -132,3 +132,25 @@ zeroing speed. After camera and both terrain passes, RigidBody.PostTick
 refreshes actual floor history. Ordinary player/Bug and Bug/Bug masks
 do not generate invented peer pushes. Terrain or materials outside the
 authenticated collision stripe remain unsupported.
+
+Shield filtering is a live victim hook, not a second collision hit. For
+the ordinary ShieldBlocker it retains the first directional/unconditional
+valid shield index and overwrites other positions with -1 without
+compacting. WeakSpots instead removes its last valid shield when a
+non-shield also hit; PerfectDodger detects the actual dodge-box tag.
+Directional shield uses incoming X velocity for a moving projectile or
+airborne character; ordinary grounded actors use both actual IsFacing
+calls, including the source's equal-X rule. Block commit remains
+separate from pass-through and consumes the matching actual attack
+receipt only when the shield outcome calls for it.
+
+Ordinary single-hit history belongs to the victim and persists until its
+source Reset; it is not cleared on each attacker animation. The engine
+issues positive attack IDs from a shared DamageInfo constructor stream
+(initial 1, wraps before issuing 2147483646). Blocking can consume that
+same ID. A new victim must also satisfy the live owner CanHitNewVictim
+predicate, which depends on actual actor freeze status. The source-only
+single-hit helper takes the real ID/readback and fails when caller
+capacity is exhausted, rather than dropping older contacts or
+substituting fake per-enemy namespaces. Multi-hit and thrown/grab paths
+still need their distinct source callbacks.

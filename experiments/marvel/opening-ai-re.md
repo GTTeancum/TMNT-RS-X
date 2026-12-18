@@ -156,3 +156,14 @@ The implementation deliberately accepts only the authored no-loop,
 no-recovery, no-live-homing path. Callback animation-name comparisons
 come from the actual armature, including empty/absent flags, rather than a
 guess about an attack's visually similar pose.
+
+The normal reactive Block is a live Player.StartAttack event. After
+the base start, message #38 reaches each real registered receiver; an
+eligible current-target Bug in Roaming, Idle or Seeking draws from the
+shared stream after resolving the real damage type, before its real
+CanBlock and projected-distance checks. When accepted it faces the
+sender, enters the configured Block state synchronously, then sends
+its own #103 event with the sender. A permitted ordinary nonprojectile
+message clears the previous-projectile flag; unrelated or ineligible
+object states return earlier. This source path does not pin a synthetic
+0.05 draw, and does not itself decide shield contact or damage.

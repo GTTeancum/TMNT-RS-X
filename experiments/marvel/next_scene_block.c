@@ -53,11 +53,29 @@ static bool world(MarvelNextSceneBlock *s, MarvelNextSceneId id, MarvelNextWorld
     return usable(s);
 }
 
+static bool enviro_ops(MarvelNextSceneBlock *s, MarvelEnviroOps *out)
+{
+    if (!usable(s) || !s->ops.env_ops(s->ops.world, s->id[MARVEL_NEXT_ENV], out))
+        return fail(s);
+    return true;
+}
+
+static bool enviro_reset(MarvelNextSceneBlock *s)
+{
+    MarvelEnviroOps e;
+    return enviro_ops(s, &e) && marvel_enviro_city_reset(&s->enviro, &e);
+}
+
 static bool message(MarvelNextSceneBlock *s, MarvelNextSceneId id, MarvelNextSceneId sender,
                     uint8_t type, uint8_t value)
 {
     if (!usable(s) || !s->ops.base_message(s->ops.world, id, sender, type, value))
         return fail(s);
+    if (id == s->id[MARVEL_NEXT_ENV]) {
+        MarvelEnviroOps e;
+        if (!enviro_ops(s, &e) || !marvel_enviro_city_message(&s->enviro, &e, type))
+            return fail(s);
+    }
     return usable(s);
 }
 
@@ -115,7 +133,7 @@ bool marvel_next_scene_bind(MarvelNextSceneBlock *s, MarvelNextSceneOps ops,
 {
     if (!s || !ops.resolve || !ops.member || !ops.enemy || !ops.prop || !ops.base_message ||
         !ops.set_wave_index || !ops.global_message || !ops.world_effect || !ops.run_effect || !ops.eat_effect ||
-        !ops.prop_effect || !ops.env_outer_tick)
+        !ops.prop_effect || !ops.env_data || !ops.env_ops)
         return fail(s);
     *s = (MarvelNextSceneBlock){.ops=ops};
     if (!marvel_next_wave_init(&s->wave, rows, count))
@@ -138,6 +156,10 @@ bool marvel_next_scene_bind(MarvelNextSceneBlock *s, MarvelNextSceneOps ops,
             return fail(s);
     marvel_eat_init(&s->eat);
     marvel_garbage_init(&s->garbage);
+    MarvelEnviroData env_data;
+    if (!ops.env_data(ops.world, s->id[MARVEL_NEXT_ENV], &env_data) ||
+        !marvel_enviro_city_init(&s->enviro, &env_data))
+        return fail(s);
     s->bound = true;
     return true;
 }
@@ -312,7 +334,7 @@ static bool collect(MarvelNextSceneBlock *s, MarvelNextReports *out)
             .enemy_blocks=m.enemy_active_in_wave
         };
         if (i == MARVEL_NEXT_ENV)
-            out->env_controller_finished = m.env_finished;
+            out->env_controller_finished = marvel_enviro_city_controller_finished(&s->enviro);
     }
     return true;
 }
@@ -341,8 +363,9 @@ static bool admit(MarvelNextSceneBlock *s, const MarvelNextAdmission *admission)
         /* Ordinary Reset for Enviro too. Unlike Enemy, source permits its
          * active object on entry and the inline do-reset branch has no per-
          * actor authority check. */
-        if (!world(s, id, MARVEL_NEXT_RESET_ACTOR, 0, true) ||
-            !world(s, id, MARVEL_NEXT_SET_ACTIVE, 0, true))
+        const bool reset_ok = role == MARVEL_NEXT_ENV
+            ? enviro_reset(s) : world(s, id, MARVEL_NEXT_RESET_ACTOR, 0, true);
+        if (!reset_ok || !world(s, id, MARVEL_NEXT_SET_ACTIVE, 0, true))
             return false;
     }
 
@@ -418,6 +441,7 @@ bool marvel_next_scene_actor_phase(MarvelNextSceneBlock *s, MarvelNextSceneId id
     if (id == s->id[MARVEL_NEXT_EAT]) {
         const MarvelEatEnvironment e = {&binding, observe_eat, apply_eat};
         switch (phase) {
+        case MARVEL_NEXT_SCENE_RESET: marvel_eat_init(&s->eat); break;
         case MARVEL_NEXT_CAM_WAIT_ENTER: ok=marvel_eat_camera_wait_enter(&s->eat, &e); break;
         case MARVEL_NEXT_CAM_WAIT_EXIT: ok=marvel_eat_camera_wait_exit(&s->eat, &e); break;
         case MARVEL_NEXT_SPAWNING_ENTER: ok=marvel_eat_outer_enter(&s->eat, &e); break;
@@ -429,11 +453,17 @@ bool marvel_next_scene_actor_phase(MarvelNextSceneBlock *s, MarvelNextSceneId id
         default: ok=false; break;
         }
     } else if (id == s->id[MARVEL_NEXT_ENV]) {
-        if (phase == MARVEL_NEXT_OUTER_TICK)
-            ok=s->ops.env_outer_tick(s->ops.world, id, dt);
+        if (phase == MARVEL_NEXT_SCENE_RESET)
+            ok=enviro_reset(s);
+        else if (phase == MARVEL_NEXT_OUTER_TICK) {
+            MarvelEnviroOps e;
+            ok=enviro_ops(s, &e) && marvel_enviro_city_tick(&s->enviro, &e, dt);
+        }
     } else if (id == s->garbage_id) {
         const MarvelGarbageEnvironment e = {&binding, observe_prop, apply_prop};
-        if (phase == MARVEL_NEXT_OUTER_TICK)
+        if (phase == MARVEL_NEXT_SCENE_RESET)
+            marvel_garbage_init(&s->garbage);
+        else if (phase == MARVEL_NEXT_OUTER_TICK)
             ok=marvel_garbage_tick(&s->garbage, &e, dt);
     } else {
         int i = find_run_by_id(s, id);
@@ -442,6 +472,7 @@ bool marvel_next_scene_actor_phase(MarvelNextSceneBlock *s, MarvelNextSceneId id
         const MarvelRunEnvironment e = {&binding, observe_run, apply_run};
         MarvelRunSpawn *run = &s->run[i];
         switch (phase) {
+        case MARVEL_NEXT_SCENE_RESET: ok=reset_run(s, i); break;
         case MARVEL_NEXT_HIDDEN_ENTER: ok=marvel_run_spawn_prepare(run, &e); break;
         case MARVEL_NEXT_HIDDEN_EXIT: break; /* retained native body/visible/hurt path */
         case MARVEL_NEXT_SPAWNING_ENTER: ok=marvel_run_spawn_start_post(run, &e); break;
@@ -454,6 +485,14 @@ bool marvel_next_scene_actor_phase(MarvelNextSceneBlock *s, MarvelNextSceneId id
         }
     }
     return ok && usable(s) ? true : fail(s);
+}
+
+bool marvel_next_scene_enviro_message(MarvelNextSceneBlock *s,
+    MarvelNextSceneId receiver, MarvelNextSceneId sender, uint8_t type, uint8_t value)
+{
+    if (!usable(s) || receiver != s->id[MARVEL_NEXT_ENV] || !sender)
+        return fail(s);
+    return message(s, receiver, sender, type, value);
 }
 
 bool marvel_next_scene_garbage_result(MarvelNextSceneBlock *s, MarvelNextSceneId id,
