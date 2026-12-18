@@ -14,9 +14,10 @@
 
 #ifndef OPENING_PAINT_FROM_PIPE
 #include "opening_paint.h"
+#include "opening_terrain_io.h"
 #endif
 
-enum { W=OPENING_PAINT_W,H=OPENING_PAINT_H,MAX_TICKS=2500 };
+enum { W=OPENING_PAINT_W,H=OPENING_PAINT_H,MAX_TICKS=4500 };
 typedef struct Keys { bool k[5],p[5], tap, stop; } Keys;
 enum { LEFT, RIGHT, UP, DOWN, ATTACK };
 static uint32_t pixels[W*H],readback[W*H];
@@ -90,11 +91,29 @@ static void poll(Keys *k,SDL_GameController **gp)
 }
 
 static bool scripted(bool prev[5], const OpeningWitness *w,bool entered,bool injured,
-                     bool continue_left,bool guard_received)
+                     bool continue_left,bool guard_received,bool full)
 {
     static const SDL_Keycode code[5]={SDLK_LEFT,SDLK_RIGHT,SDLK_UP,SDLK_DOWN,SDLK_x};
     bool wanted[5]={0};
-    if(continue_left) wanted[LEFT]=true;
+    if(full) {
+        if(w->player_has_control&&!w->hit_frozen&&w->row!=OPENING_ROW_FIRST_DROP) {
+            const OpeningFoeWitness *target=NULL;
+            float best=1e9f;
+            for(unsigned i=0;i<OPENING_FOE_LIMIT;++i) {
+                const OpeningFoeWitness *b=&w->foes[i];
+                if(!b->active||!b->entered||!b->hp) continue;
+                const float dx=b->position.x-w->hero.x,dy=b->position.y-w->hero.y;
+                const float d=dx*dx+dy*dy;
+                if(d<best){best=d;target=b;}
+            }
+            if(target) {
+                const float dx=target->position.x-w->hero.x,dy=target->position.y-w->hero.y;
+                if(fabsf(dy)>8) wanted[dy>0?DOWN:UP]=true;
+                else if(fabsf(dx)>68||(dx<0)!=w->hero_face_left) wanted[dx<0?LEFT:RIGHT]=true;
+                else wanted[ATTACK]=!prev[ATTACK];
+            }
+        }
+    } else if(continue_left) wanted[LEFT]=true;
     else if(!guard_received&&entered&&injured&&w->player_has_control&&!w->hit_frozen&&w->bug_hp) {
         const float x=w->bug.x-w->hero.x,y=w->bug.y-w->hero.y;
         if(fabsf(y)>8) wanted[y>0 ? DOWN : UP]=true;
@@ -115,18 +134,23 @@ static bool scripted(bool prev[5], const OpeningWitness *w,bool entered,bool inj
 
 int main(int argc,char **argv)
 {
-    if(argc<2||argc>5) return fprintf(stderr,"Usage: opening-live ART [--auto] [--frames] [--continuation|--guard-demo]\n"),2;
-    bool automated=false,raw=false,continuation=false,guard=false;
-    for(int i=2;i<argc;++i) {
+    if(argc<3||argc>6) return fprintf(stderr,"Usage: opening-live ART TERRAIN [--auto] [--frames] [--continuation|--guard-demo|--full-block]\n"),2;
+    bool automated=false,raw=false,continuation=false,guard=false,full=false;
+    for(int i=3;i<argc;++i) {
         if(!strcmp(argv[i],"--auto")) automated=true;
         else if(!strcmp(argv[i],"--frames")) raw=true;
         else if(!strcmp(argv[i],"--continuation")) continuation=true;
         else if(!strcmp(argv[i],"--guard-demo")) guard=true;
+        else if(!strcmp(argv[i],"--full-block")) full=true;
         else return 2;
     }
     int rc=1;
     OpeningRuntimeConfig cfg=private_config;
-    if(continuation!=cfg.continue_after_wall||guard!=cfg.enable_reactive_guard||(continuation&&guard))
+    OpeningTerrainStorage terrain_storage;
+    if(!opening_terrain_load(argv[2],opening_terrain_cols,&terrain_storage,&cfg.terrain))
+        return fprintf(stderr,"missing, invalid or wrong-width private terrain sidecar\n"),1;
+    if((continuation||full)!=cfg.continue_after_wall||full!=cfg.continue_until_unlock||
+        guard!=cfg.enable_reactive_guard||((int)continuation+(int)full+(int)guard)>1)
         return fprintf(stderr,"requested render mode differs from private build configuration\n"),2;
     OpeningRuntime *s=NULL;
     Art *a=NULL;
@@ -138,7 +162,7 @@ int main(int argc,char **argv)
     FILE *f=fopen(argv[1],"rb");
     if(!f) return perror("private MOA1"),1;
     a=load_art(f,&cfg);
-    if(fclose(f) || !a || !opening_terrain_decode(&cfg.terrain,private_terrain,sizeof private_terrain) ||
+    if(fclose(f) || !a ||
         !(s=opening_runtime_create(&cfg))) {
         fprintf(stderr,"invalid private exact art or runtime configuration\n");
         goto done;
@@ -163,7 +187,8 @@ int main(int argc,char **argv)
     unsigned first_drop=0,voice1=0,second_drop=0,later_attacks=0,left_ticks=0,guard_tick=0,both=0;
     float hero_at_drop=0;
     bool first_landed=false,second_landed=false;
-    unsigned visible[OPENING_FOE_LIMIT+2]={0};
+    unsigned visible[OPENING_FOE_LIMIT+2]={0},snapshot_visible=0;
+    unsigned accepted=0,done_tick=0;
     if(automated&&continuation) opening_runtime_audio_ready(s,false);
     uint64_t deadline=0,roll=UINT64_C(14695981039346656037);
     unsigned ticks=0,distinct=0,hits=0,swing_edges=0;
@@ -181,7 +206,7 @@ int main(int argc,char **argv)
             bool left=continuation&&first_clear&&voice1&&w.row==OPENING_ROW_FIRST_DROP&&
                 w.player_has_control&&left_ticks<8;
             if(left) ++left_ticks;
-            if(!scripted(prev,&w,entered,injured,left,guard_tick!=0)) goto failed;
+            if(!scripted(prev,&w,entered,injured,left,guard_tick!=0,full)) goto failed;
         }
         poll(&k,&gp);
         if(k.stop){rc=automated?1:0;break;}
@@ -193,6 +218,10 @@ int main(int argc,char **argv)
         swing_edges+=tap;
         if(!finished && !opening_runtime_tick(s,in,true,&w)) {
             fprintf(stderr,"native tick %u: %s\n",ticks,opening_runtime_error(s));
+            OpeningVec3 contact;unsigned id;
+            if(opening_runtime_failed_contact(s,&contact,&id))
+                fprintf(stderr,"unsupported actor %u at (%.3f,%.3f,%.3f)\n",id,
+                        (double)contact.x,(double)contact.y,(double)contact.z);
             goto done;
         }
         if(!opening_paint_snapshot(pixels,automated?owners:NULL,a,&w,&cfg.combat_camera)) {
@@ -216,15 +245,17 @@ int main(int argc,char **argv)
         if(raw&&fwrite(readback,sizeof readback,1,stdout)!=1){perror("raw frame");goto done;}
         if(!finished) {
             flags|=w.transitions;
+            accepted|=w.accepted_hit_mask;
+            for(unsigned i=0;i<OPENING_FOE_LIMIT;++i) if(w.foes[i].visible) snapshot_visible|=1u<<i;
             entered|=(w.transitions&OPENING_COMBAT_ENTERED)!=0;
             injured|=w.player_hit;
-            if(w.bug_hit) {
+            if(w.bug_hit&&(w.accepted_hit_mask&1u)) {
                 if(last_hp<w.bug_hp || last_hp-w.bug_hp!=cfg.authored.light_damage) goto done;
                 ++hits;
             }
-            if(w.transitions||w.bug_hit||w.player_hit)
-                fprintf(stderr,"native tick=%u row=%d transitions=%u hp=%u/%u poses=%d/%d camera=%d blockers=%u\n",
-                        w.tick,w.row,w.transitions,w.player_hp,w.bug_hp,w.hero_pose,w.bug_pose,w.camera_block_owned,w.blocker_count);
+            if(w.transitions||w.bug_hit||w.player_hit||(full&&w.accepted_hit_mask))
+                fprintf(stderr,"native tick=%u row=%d transitions=%u hp=%u/%u poses=%d/%d camera=%d blockers=%u masks=%x/%x\n",
+                        w.tick,w.row,w.transitions,w.player_hp,w.bug_hp,w.hero_pose,w.bug_pose,w.camera_block_owned,w.blocker_count,w.accepted_hit_mask,w.incoming_hit_mask);
             last_hp=w.bug_hp;
             if(first_clear) later_attacks|=w.incoming_hit_mask;
             if(w.guarded_hit_mask) {
@@ -246,14 +277,14 @@ int main(int argc,char **argv)
         ++ticks;
         if(!finished && (w.transitions&OPENING_WAVE_CLEARED_BY_KO)) {
             first_clear=true;
-            if(automated && (!entered||!injured||flags!=expected||!w.bug_ko||!w.ko_grounded||!w.ko_bounced||
+            if(automated && !full && (!entered||!injured||flags!=expected||!w.bug_ko||!w.ko_grounded||!w.ko_bounced||
                w.bug_hp||!w.player_hp||w.row!=OPENING_ROW_TROUBLE||w.blocker_count||!w.camera_block_owned||
                w.camera_released||hits!=5||!visible[1]||!visible[2]||distinct<10)) {
                 fprintf(stderr,"incomplete first SDL fight\n");
                 goto done;
             }
             first_hash=roll;
-            if(!continuation) finished=true;
+            if(!continuation&&!full) finished=true;
         }
         if(!finished && continuation && first_clear) {
             if(w.transitions&OPENING_ISSUED_FIRST_DROP) {
@@ -279,6 +310,28 @@ int main(int argc,char **argv)
                w.blocker_count==2&&w.camera_block_owned) {
                 if(left_ticks!=8||fabsf(w.hero.x-hero_at_drop)<1||!w.player_hp) goto done;
                 finished=true;
+            }
+        }
+        if(!finished&&full) {
+            if(w.foes[3].entered&&w.foes[3].spawn_landings!=2) goto done;
+            if(w.transitions&OPENING_BLOCK_DONE) {
+                if(w.row!=OPENING_ROW_DONE||w.blocker_count||!w.camera_block_owned||w.camera_released) goto done;
+                done_tick=w.tick;
+            }
+            if(w.camera_released) {
+                const unsigned late=OPENING_ISSUED_BOUNCE|OPENING_ISSUED_FIRST_HOP|OPENING_ISSUED_FINAL_HOP;
+                const unsigned all=(1u<<OPENING_FOE_LIMIT)-1u;
+                if(!done_tick||w.tick<=done_tick||w.row!=OPENING_ROW_DONE||w.blocker_count||
+                   w.camera_block_owned||!w.player_hp||(flags&late)!=late||
+                   w.foes[3].spawn_landings!=2||w.foes[4].spawn_landings!=1||w.foes[5].spawn_landings!=1)
+                    goto done;
+                if(automated&&(accepted!=all||snapshot_visible!=all||!visible[5]||!visible[6]||!visible[7]))
+                    goto done;
+                fprintf(stderr,"full block: six foe masks hit=%x visible=%x; late final pixels=%u/%u/%u; Done=%u, release=%u\n",
+                    accepted,snapshot_visible,visible[5],visible[6],visible[7],done_tick,w.tick);
+                finished=true;
+            } else if(!w.player_hp&&automated) {
+                fprintf(stderr,"player defeated before camera release\n");goto done;
             }
         }
         if(automated&&guard&&guard_tick&&w.tick-guard_tick>=12) {

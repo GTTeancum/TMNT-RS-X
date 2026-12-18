@@ -9,21 +9,12 @@
 
 #include "opening_paint.h"
 #include "opening_xbox_io.h"
+#include "opening_terrain_io.h"
 #include "opening_private_config.inc"
 
 #define ART_FILE "D:\\marvel\\opening.moa"
 #define TERRAIN_FILE "D:\\marvel\\opening.mvq"
-static unsigned char terrain_bytes[OPENING_TERRAIN_FILE_SIZE];
-
-static bool read_terrain(OpeningTerrain *out)
-{
-    FILE *f=fopen(TERRAIN_FILE,"rb");
-    if (!f) return false;
-    bool ok=fread(terrain_bytes,1,sizeof terrain_bytes,f)==sizeof terrain_bytes &&
-        fgetc(f)==EOF && !ferror(f);
-    if (fclose(f)) ok=false;
-    return ok && opening_terrain_decode(out,terrain_bytes,sizeof terrain_bytes);
-}
+static OpeningTerrainStorage terrain_storage;
 static uint32_t picture[OPENING_PAINT_W*OPENING_PAINT_H];
 
 static void stop_with(const char *why)
@@ -64,7 +55,8 @@ int main(void)
 
     OpeningRuntimeConfig cfg=private_config;
     if (!nxIsDriveMounted('D')) stop_with("DVD D: not mounted");
-    if (!read_terrain(&cfg.terrain)) stop_with("missing or invalid private marvel/opening.mvq");
+    if (!opening_terrain_load(TERRAIN_FILE,opening_terrain_cols,&terrain_storage,&cfg.terrain))
+        stop_with("missing, invalid or wrong-width private marvel/opening.mvq");
     FILE *f=fopen(ART_FILE,"rb");
     if (!f) stop_with("missing private marvel/opening.moa");
     Art *art=load_art(f,&cfg);
@@ -109,7 +101,8 @@ int main(void)
             if (!opening_runtime_tick(s,in,started,&w))
                 stop_with(opening_runtime_error(s)?opening_runtime_error(s):"native tick failed");
             updated=true;
-            finished=(!cfg.continue_after_wall && (w.transitions&OPENING_WAVE_CLEARED_BY_KO)!=0) || !w.player_hp;
+            finished=(!cfg.continue_after_wall&&(w.transitions&OPENING_WAVE_CLEARED_BY_KO)!=0)||
+                     (cfg.continue_until_unlock&&w.camera_released)||!w.player_hp;
             if (finished) break;
         }
         if (updated) {

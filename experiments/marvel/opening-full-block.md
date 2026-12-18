@@ -37,3 +37,16 @@ python3 -B replay_opening_runtime.py OWNED.7z /tmp/opening-private.json --full-b
 This is evidence for the modeled opening fight, not retail parity. Actual
 post-block camera travel, multi-player cohorts, stock enemy RNG, cutscene audio,
 the rest of the map, and native Xbox execution are not verified here.
+
+The SDL and NXDK entries use that same full-block runtime. In a private shell
+with the pinned NXDK checkout, run:
+
+```sh
+SDL_VIDEODRIVER=dummy bash run_opening_live.sh OWNED.7z /tmp/opening-private.json --full-block --auto
+bash build_xbox_opening.sh OWNED.7z /tmp/opening-private.json --full-block
+```
+
+Linux advances all six foes and verifies actual SDL framebuffer readback at
+each step. The diagnostic Xbox image links and the staged files verify after
+XISO extraction. Neither completion proves retail accuracy or an Xbox boot.
+Keep the staged XBE, art, and collision data private.
