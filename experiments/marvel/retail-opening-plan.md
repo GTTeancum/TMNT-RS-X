@@ -52,3 +52,21 @@ canonical native entity registration/attack collision caches, the hero's
 full normal action/animation path, accurate general Stage01 collision
 and display compositing. Nothing here asserts behavioral or timing
 parity from the old diagnostic tape. Current source-only work is unbuilt.
+
+The first player admission seam is now source-backed: ShouldAttack
+requires authority, not-KO status, no room exit and actual control,
+checks TeamSwap buffer (action 5) without consuming it, then consumes
+only the positive normal attack buffer (action 0). TryStartAttack later
+checks the resolved candidate and spawn-drop state, then calls the live
+energy path even when authored cost is zero. These are separate decisions
+and do not replace the caller FSM priority or actor order.
+
+For CamBlock_01 the authored garbage PreDeath event synchronously
+targets the same eating Bug from inside actual accepted attack-effect
+processing. Camera row-0 spawn feeds that same object, not another
+enemy. With camera and attack contact in one ordinary actor frame, the
+camera's regular actor Tick arrives before the hitbox collision route;
+the later trigger may restart the pending behavior. With destruction
+in an earlier frame, a later camera request may arrive after combat
+entry and be ignored. The source seam holds these independent triggers
+and leaves the hit result and contact observations to the real callbacks.
