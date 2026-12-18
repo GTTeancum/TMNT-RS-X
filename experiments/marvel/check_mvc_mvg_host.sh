@@ -207,6 +207,23 @@ static void check_mvg(size_t n,int outcome)
     assert(!alloc_live);
 }
 
+static void check_walk(uint8_t *bytes, size_t n, int expected)
+{
+    MarvelEncounterFixture f = {0};
+    fixture=bytes; fixture_len=n; expected_path=WALK_FILE;
+    const unsigned before_open=open_calls,before_close=close_calls;
+    assert(open_walk(&f)==expected);
+    assert(open_calls==before_open+1);
+    assert(close_calls==before_close+(open_errno ? 0 : 1));
+    if (expected==1) {
+        assert(f.walk_enabled && f.walk.start_x==160 && f.walk.victim_x==304);
+        assert(f.team.heroes[0].x==160.0f && f.team.heroes[0].y==209.0f);
+        assert(f.walk.speed[0]==200.0f && f.walk.speed[1]==150.0f);
+    } else {
+        assert(!f.walk_enabled);
+    }
+}
+
 int main(void)
 {
     size_t n=make_mvc(2);
@@ -260,6 +277,22 @@ int main(void)
     mvg[n-1]=254; check_mvg(n,-1); mvg[n-1]=255;
     read_error_at_end=true; check_mvg(n,-1); read_error_at_end=false;
     fail_alloc=true; check_mvg(n,-1); fail_alloc=false;
+
+    uint8_t walk[41]={0};
+    memcpy(walk,"MVW1",4); set_u16(walk+4,1);
+    set_i32(walk+8,160); set_i32(walk+12,209);
+    set_i32(walk+16,304); set_i32(walk+20,209);
+    set_f32(walk+24,200); set_f32(walk+28,150);
+    set_f32(walk+32,1600); set_f32(walk+36,1600);
+    check_walk(walk,40,1);
+    for (size_t i=0;i<40;i++) check_walk(walk,i,-1);
+    check_walk(walk,41,-1);
+    set_u16(walk+4,2); check_walk(walk,40,-1); set_u16(walk+4,1);
+    set_i32(walk+16,480); check_walk(walk,40,-1); set_i32(walk+16,304);
+    set_f32(walk+24,0); check_walk(walk,40,-1); set_f32(walk+24,200);
+    open_errno=EACCES; check_walk(walk,40,-1);
+    open_errno=ENOENT; check_walk(walk,40,0); open_errno=0;
+    puts("MVW1: 1 accepted, 45 rejected, 1 fallback.");
 
     printf("MVC1: %u accepted, %u rejected; MVG1: %u accepted, %u rejected, %u fallback; checked %u opaque ARGB pixels\n",
            mvc_pass,mvc_reject,mvg_pass,mvg_reject,mvg_absent,GROUND_W*GROUND_H);
