@@ -5,6 +5,8 @@
 #include "stock_game_object_layer.h"
 #include "stock_displacement.h"
 #include "stock_stage01_terrain_sweep.h"
+#include "stock_scene_camera_collision.h"
+#include "stock_body_links.h"
 #include "stock_attack_pass.h"
 #include "opening_hud_receipts.h"
 
@@ -20,6 +22,10 @@ typedef struct MarvelStockStage01SceneServices {
     size_t (*active_body_count)(void *); /* live source CollisionManager cache */
     bool (*active_body)(void *,size_t,MarvelSoloBody **,MarvelStockDisplacement **);
     bool (*active_body_terrain)(void *,size_t,MarvelStockTerrainSweepOps *);
+    bool (*read_physical_camera)(void *,MarvelStockPhysicalCamera *);
+    bool (*read_body_camera_follow)(void *,size_t,MarvelStockBodyFollow *);
+    bool (*after_camera_body_position)(void *,size_t,const MarvelSoloBody *);
+    bool (*read_link_parent)(void *,size_t,bool *has_parent);
 } MarvelStockStage01SceneServices;
 
 typedef struct MarvelStockStage01SceneRuntime {
@@ -27,6 +33,7 @@ typedef struct MarvelStockStage01SceneRuntime {
     const MarvelStage01Boot *boot_result;
     MarvelStockStage01SceneServices native;
     MarvelStockLayerOps layer;
+    MarvelStockBodyLinkOps rigid_links;
     MarvelStockLayerTickOrder next_tick;
     MarvelStockAttackDrainOps attack_drain;
     const MarvelStockAttackOps *attack_ops;

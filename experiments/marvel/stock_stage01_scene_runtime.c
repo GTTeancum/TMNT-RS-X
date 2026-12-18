@@ -43,6 +43,53 @@ static bool terrain(MarvelStockStage01SceneRuntime *s,bool post)
     return true;
 }
 
+static bool camera(MarvelStockStage01SceneRuntime *s)
+{
+    MarvelStockPhysicalCamera c={0};
+    MarvelRingRect bounds;
+    bool active;
+    if (!s->native.read_physical_camera(s->native.world,&c)||
+        !marvel_stock_camera_physical_bounds(c,&bounds,&active))
+        return false;
+    if (!active) return true; /* no per-body reset on a disabled camera phase */
+    for (size_t i=0;i<s->native.active_body_count(s->native.world);++i) {
+        MarvelSoloBody *body=NULL;
+        MarvelStockDisplacement *unused=NULL;
+        MarvelStockBodyFollow f={0};
+        if (!s->native.active_body(s->native.world,i,&body,&unused)||!body)
+            return false;
+        if (body->mask&MARVEL_BODY_CAMERA) {
+            if (!s->native.read_body_camera_follow(s->native.world,i,&f)||
+                !marvel_stock_camera_clamp_one(body,bounds,f)||
+                !s->native.after_camera_body_position(s->native.world,i,body))
+                return false;
+        } else {
+            body->camera_collision=(MarvelRingPoint){0};
+        }
+    }
+    return true;
+}
+
+static bool links(MarvelStockStage01SceneRuntime *s,MarvelWorldPhase phase)
+{
+    for (size_t i=0;i<s->native.active_body_count(s->native.world);++i) {
+        MarvelSoloBody *body=NULL;
+        MarvelStockDisplacement *unused=NULL;
+        if (!s->native.active_body(s->native.world,i,&body,&unused)||!body) return false;
+        if (phase==MARVEL_BODY_TICK_LINKS) {
+            if (!marvel_stock_body_link_tick(&s->rigid_links,body)) return false;
+        } else if (phase==MARVEL_BODY_TICK_FALLTHROUGH) {
+            marvel_body_finish_fallthrough(body);
+        } else if (!(body->mask&MARVEL_BODY_PLAYFIELD)&&body->enabled) {
+            bool parent;
+            if (!s->native.read_link_parent(s->native.world,i,&parent)||
+                !marvel_stock_body_link_sync(&s->rigid_links,body,parent))
+                return false;
+        }
+    }
+    return true;
+}
+
 static bool step(void *ctx,MarvelWorldPhase p,float dt)
 {
     MarvelStockStage01SceneRuntime *s=ctx;
@@ -60,9 +107,15 @@ static bool step(void *ctx,MarvelWorldPhase p,float dt)
                     return false;
             }
             return true;
+        case MARVEL_BODY_TEST_CAMERA:
+            return camera(s);
         case MARVEL_BODY_TEST_PLAYFIELD_FIRST:
         case MARVEL_BODY_TEST_PLAYFIELD_AGAIN:
             return terrain(s,false);
+        case MARVEL_BODY_TICK_LINKS:
+        case MARVEL_BODY_TICK_FALLTHROUGH:
+        case MARVEL_BODY_SYNC_LINKED_OWNERS:
+            return links(s,p);
         case MARVEL_BODY_POST_TICK_ALL:
             return terrain(s,true);
         case MARVEL_ATTACK_VISIT_LIVE_BOXES:
@@ -83,7 +136,8 @@ bool marvel_stock_stage01_scene_tick(MarvelStockStage01SceneRuntime *s,float dt)
         !s->native.observe_scene_clocks||!s->native.set_scene_freeze||!s->native.remaining_phase||
         !s->native.native_tile_layers_before_go||!s->native.native_playfield_after_go||
         !s->native.active_body_count||!s->native.active_body||!s->native.active_body_terrain||
-        !s->attack_ops||!s->damage_display)
+        !s->native.read_physical_camera||!s->native.read_body_camera_follow||
+        !s->native.after_camera_body_position||!s->native.read_link_parent||!s->attack_ops||!s->damage_display)
         return false;
 
     const MarvelSoloSceneOps clocks={.phase=step,.read=read_clocks,.write_freeze=write_freeze,.local_seats=1};
