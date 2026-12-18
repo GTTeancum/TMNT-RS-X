@@ -1,0 +1,33 @@
+diff --git a/MarvelCharacterManagerCapture.cs b/MarvelCharacterManagerCapture.cs
+--- a/MarvelCharacterManagerCapture.cs
++++ b/MarvelCharacterManagerCapture.cs
+@@ -13,14 +13,19 @@ internal static class MarvelCharacterManagerCapture
+         public string InternalName { get; private set; }
+         public string ActorTemplate { get; private set; }
+         public string AnimationSetPath { get; private set; }
++        public bool Flying { get; private set; }
++        public bool CanDoubleJump { get; private set; }
+ 
+-        internal Row(int index, byte priority, string name, string actor, string anim)
++        internal Row(int index, byte priority, string name, string actor, string anim,
++                     bool flying, bool canDoubleJump)
+         {
+             CatalogIndex = index;
+             ListPriority = priority;
+             InternalName = name;
+             ActorTemplate = actor;
+             AnimationSetPath = anim;
++            Flying = flying;
++            CanDoubleJump = canDoubleJump;
+         }
+     }
+ 
+@@ -42,7 +47,7 @@ internal static class MarvelCharacterManagerCapture
+                 (i != 0 && c.ListPriority < rows[i - 1].ListPriority))
+                 throw new InvalidOperationException("Unexpected catalog row at original index " + i);
+             rows[i] = new Row(i, c.ListPriority, c.InternalName, c.ActorTemplate,
+-                              c.AnimationSetPath);
++                              c.AnimationSetPath, c.Flying, c.CanDoubleJump);
+         }
+         return rows;
+     }

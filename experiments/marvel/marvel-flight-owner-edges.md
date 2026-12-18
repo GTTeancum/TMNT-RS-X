@@ -79,3 +79,9 @@ The [native Jump splice audit](marvel-flight-jump-buffer-splice.md)
 maps the source input symbol to native BUFFER_JUMP rather than copying
 its numeric index, and separates the effective held latch from raw
 controls. This is not an enabled input path.
+
+[Fixed-hero flight facts](marvel-native-hero-flight-catalog-binding.md)
+propose capturing the original authored flags from the actual catalog.
+The [Jump input audit](marvel-active-hero-jump-input-owner.md) reuses
+the existing native input sample, but keeps eligibility and the per-Jump
+hold latch with Marvel's actual selected hero and controller.
