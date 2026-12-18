@@ -42,3 +42,8 @@ The bounded previously decoded actor references across the first two authored bl
 - `SpawnTrigger → RunIn → Attack`: invokes the configured real attack at source completion edge; no ordinary chooser/RNG substitute. Preserve synchronous outer-state interruption/exit during Attack.Start.
 
 These seven patterns require six action operations (PlayAnimation, JumpToPosition, FallFromDropPosition, WaitTime, RunIn and Attack) plus the SpawnTrigger marker. Keep other global action tags fail-closed until an actual reachable typed reference calls for them; a structural decoder covering 23 global tags is not evidence every operation is required or a runtime implementation.
+
+[Arcade LayoutChange](marvel-arcade-wave-layout.md) overrides the authored
+wave-tier bit, not a random seed. Reset uses a fresh temporary tier to
+prepare authored rows; activation samples and latches separately. Keep
+both inside the existing reset/activation owners.

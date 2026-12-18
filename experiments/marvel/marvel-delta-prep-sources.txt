@@ -8,6 +8,7 @@ marvel_corps_catalog_project.c
 marvel_damage_prep_project.c
 marvel_flight_settings_projection.c
 marvel_enemy_flight_prep.c
+marvel_enemy_attack_occurrence_prep.c
 # Prep-only WebPull atlas projection (referenced by the exporter, not a C TU):
 # marvel_web_pull_ext_project.h
 # Managed exporter helper (not a native runtime translation unit):
