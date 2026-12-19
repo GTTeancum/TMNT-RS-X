@@ -12,6 +12,7 @@
 #include <windows.h>
 #include <nxdk/mount.h>
 #include <xboxkrnl/xboxkrnl.h>
+#include "tmnx_assets.h"
 #define MAX_GPATH 512
 /* Local testing only. Do not assign the diagnostic save ID to a retail port. */
 #define TMNX_DIAG_SLOT "544D4E01"
@@ -34,18 +35,114 @@ static int xname(const char *s,char*out,size_t max,int write) {
     for(const char*p=out+2;*p;p++)if(*p==':'||(*p=='\\'&&p[1]=='.'&&p[2]=='.'&&(!p[3]||p[3]=='\\')))return -1;
     if(write&&out[0]!='U')return -1;if(out[0]=='U'&&!have_save)return -1;return 0;
 }
-FILE *tmnx_fopen(const char*s,const char*m){char p[MAX_GPATH]; if(!m||xname(s,p,sizeof p,(m[0]!='r'||strchr(m,'+')!=NULL))){errno=EACCES;return NULL;}return fopen(p,m);}
+_Static_assert(sizeof(((struct dirent *)0)->d_name) >= TMNX_ASSET_NAME_MAX + 1u,
+               "compat dirent must hold a complete ZIP member name");
+
+/* Remains a native FILE for settings and saves. Never return a ZIP view
+ * masquerading as FILE*, or silently fall back to a loose asset file. */
+FILE *tmnx_fopen(const char *s, const char *m)
+{
+    char p[MAX_GPATH];
+    if (tmnxAssetsOwnsPath(s) || !m ||
+        xname(s, p, sizeof p, m[0] != 'r' || strchr(m, '+') != NULL)) {
+        errno = EACCES;
+        return NULL;
+    }
+    return fopen(p, m);
+}
+
 int tmnx_remove(const char*s){char p[MAX_GPATH];return xname(s,p,sizeof p,1)?-1:remove(p);}
 int tmnx_rename(const char*a,const char*b){char p[MAX_GPATH],q[MAX_GPATH];return xname(a,p,sizeof p,1)||xname(b,q,sizeof q,1)?-1:rename(p,q);}
-int stat(const char*s,struct stat*st){char p[MAX_GPATH];WIN32_FILE_ATTRIBUTE_DATA a;if(!st||xname(s,p,sizeof p,0)||!GetFileAttributesExA(p,GetFileExInfoStandard,&a))return -1;
- st->st_mode=(a.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)?0040000:0100000;st->st_size=((uint64_t)a.nFileSizeHigh<<32)|a.nFileSizeLow;return 0;}
+int stat(const char *s, struct stat *st)
+{
+    if (!st) return -1;
+    if (tmnxAssetsOwnsPath(s)) {
+        TmnxAssetInfo info;
+        if (tmnxAssetStat(s, &info)) return -1;
+        st->st_mode = info.directory ? 0040000 : 0100000;
+        st->st_size = info.size;
+        return 0;
+    }
+    char p[MAX_GPATH];
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (xname(s, p, sizeof p, 0) || !GetFileAttributesExA(p, GetFileExInfoStandard, &a))
+        return -1;
+    st->st_mode = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 0040000 : 0100000;
+    st->st_size = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+    return 0;
+}
 int mkdir(const char*s,int mode){(void)mode;char p[MAX_GPATH];return xname(s,p,sizeof p,1)||!ensuredir(p)?-1:0;}
-struct tmnx_dir{HANDLE h;WIN32_FIND_DATAA found;struct dirent e;bool first;};
-DIR *opendir(const char*s){char p[MAX_GPATH];if(xname(s,p,sizeof(p)-2,0))return NULL;size_t l=strlen(p);if(p[l-1]!='\\')p[l++]='\\';p[l++]='*';p[l]=0;
- DIR*d=calloc(1,sizeof *d);if(!d)return NULL;d->h=FindFirstFileA(p,&d->found);if(d->h==INVALID_HANDLE_VALUE){free(d);return NULL;}d->first=true;return d;}
-struct dirent *readdir(DIR*d){if(!d||(!d->first&&!FindNextFileA(d->h,&d->found)))return NULL;d->first=false;d->e.d_type=(d->found.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)?DT_DIR:DT_REG;
- size_t n=strlen(d->found.cFileName);if(n>=sizeof d->e.d_name)n=sizeof d->e.d_name-1;memcpy(d->e.d_name,d->found.cFileName,n);d->e.d_name[n]=0;return &d->e;}
-int closedir(DIR*d){if(!d)return -1;bool ok=FindClose(d->h);free(d);return ok?0:-1;}
+
+struct tmnx_dir {
+    union {
+        TmnxAssetDir *asset;
+        struct { HANDLE h; WIN32_FIND_DATAA found; bool first; } native;
+    };
+    struct dirent e;
+    bool isAsset;
+};
+
+DIR *opendir(const char *s)
+{
+    if (tmnxAssetsOwnsPath(s)) {
+        TmnxAssetDir *a = tmnxAssetDirOpen(s);
+        if (!a) return NULL;
+        DIR *d = calloc(1, sizeof(*d));
+        if (!d) {
+            tmnxAssetDirClose(a);
+            errno = ENOMEM;
+            return NULL;
+        }
+        d->isAsset = true;
+        d->asset = a;
+        return d;
+    }
+    char p[MAX_GPATH];
+    if (xname(s, p, sizeof(p) - 2, 0)) return NULL;
+    size_t l = strlen(p);
+    if (p[l - 1] != '\\') p[l++] = '\\';
+    p[l++] = '*';
+    p[l] = 0;
+    DIR *d = calloc(1, sizeof(*d));
+    if (!d) return NULL;
+    d->native.h = FindFirstFileA(p, &d->native.found);
+    if (d->native.h == INVALID_HANDLE_VALUE) {
+        free(d);
+        return NULL;
+    }
+    d->native.first = true;
+    return d;
+}
+
+struct dirent *readdir(DIR *d)
+{
+    if (!d) return NULL;
+    if (d->isAsset) {
+        TmnxAssetDirEntry e;
+        if (tmnxAssetDirNext(d->asset, &e) != 1) return NULL;
+        d->e.d_type = e.directory ? DT_DIR : DT_REG;
+        /* Compat dirent names can hold all 255 ZIP path characters + NUL. */
+        memcpy(d->e.d_name, e.name, strlen(e.name) + 1);
+        return &d->e;
+    }
+    if (!d->native.first && !FindNextFileA(d->native.h, &d->native.found))
+        return NULL;
+    d->native.first = false;
+    d->e.d_type = (d->native.found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? DT_DIR : DT_REG;
+    size_t n = strlen(d->native.found.cFileName);
+    if (n >= sizeof(d->e.d_name)) n = sizeof(d->e.d_name) - 1;
+    memcpy(d->e.d_name, d->native.found.cFileName, n);
+    d->e.d_name[n] = 0;
+    return &d->e;
+}
+
+int closedir(DIR *d)
+{
+    if (!d) return -1;
+    int rv = d->isAsset ? tmnxAssetDirClose(d->asset) : (FindClose(d->native.h) ? 0 : -1);
+    free(d);
+    return rv;
+}
 extern struct mallinfo dlmallinfo(void);
 struct mallinfo mallinfo(void){return dlmallinfo();}
 void *memalign(size_t align,size_t size){if(!align||(align&(align-1))||size>SIZE_MAX-align+1)return NULL;return aligned_alloc(align,(size+align-1)&~(align-1));}

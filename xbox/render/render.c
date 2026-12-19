@@ -1,10 +1,22 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "texel.h"
 #include "sample.h"
+#include "indexed-bands.h"
 #include "rows.h"
+#include "pixel-math.h"
+#include "raster-mmx.h"
+#ifdef TMNX_FRAME_TRACE
+#include "tmnx-frame-trace.h"
+#endif
 #include "data.h"
 #include "pal.h"
+#ifdef TMNX_TILE_DEPTH
+#include "depth-ranges.h"
+#endif
 #include <math.h>
+#ifdef TMNX_STAGE_COLOR_CACHE
+#include <stdlib.h>
+#endif
 #include <string.h>
 #include <stdarg.h>
 
@@ -35,7 +47,11 @@ static State s;
 static Draw queue[MAX_BATCH];
 static unsigned queued;
 static C3D_RenderTarget *target,*top,*bottom;
+#ifdef TMNX_TILE_DEPTH
+static TmnxDepthRanges tileDepth;
+#endif
 static uint32_t palette[256];
+static bool paletteBinary;
 static const uint8_t *palKey;
 static unsigned palSize;
 static bool palArmed;
@@ -58,10 +74,19 @@ static uint64_t frameStart,rasterTicks;
 static float processMs,rasterMs;
 extern size_t tmnxTextureAllocated(void);
 extern void __wrap_C3D_FrameEnd(uint8_t);
+#ifdef TMNX_STAGE_COLOR_CACHE
+static inline size_t stageColorBytes(void);
+#endif
 
 void tmnxRenderSetPresenter(TmnxPresent fn,void *user){present=fn;presentUser=user;}
 size_t tmnxRenderAllocated(void){
     return framebufferBytes+sizeof(topReadback)+sizeof(bottomReadback)+etcCapacity*sizeof(*etc)
+#ifdef TMNX_TILE_DEPTH
+        +sizeof(tileDepth)
+#endif
+#ifdef TMNX_STAGE_COLOR_CACHE
+        +stageColorBytes()
+#endif
         +sizeof(queue)+sizeof(palette)+tmnxTextureAllocated();
 }
 static unsigned stateDefault(void) {
@@ -80,16 +105,6 @@ static unsigned factor(int which,unsigned alpha){
 static unsigned mix(unsigned src,unsigned dst,unsigned sf,unsigned df) {
     unsigned v=src*sf+dst*df+128;
     v=(v+(v>>8))>>8;return v>255?255:v;
-}
-static uint32_t blendNormal(uint32_t src,uint32_t dst){
-    unsigned a=src>>24;
-    if(!a)return dst;
-    if(a==255)return src;
-    uint32_t lo=(src&0x00ff00ffu)*a+(dst&0x00ff00ffu)*(255-a)+0x00800080u;
-    uint32_t hi=((src>>8)&0x00ff00ffu)*a+((dst>>8)&0x00ff00ffu)*(255-a)+0x00800080u;
-    lo+=(lo>>8)&0x00ff00ffu;
-    hi+=(hi>>8)&0x00ff00ffu;
-    return ((lo>>8)&0x00ff00ffu)|(hi&0xff00ff00u);
 }
 static uint32_t blendAdvanced(uint32_t src,uint32_t dst) {
     unsigned a=src>>24;
@@ -188,9 +203,14 @@ static bool allSolid(const C2D_ImageTint*t){
         t->corners[0].blend==t->corners[2].blend&&t->corners[0].blend==t->corners[3].blend;
 }
 static int clipFrom(float p,int end) {
+    /* p is finite and end is validated. For the remaining nonnegative
+       interval, truncation plus the fraction bit is ceil(p - 0.5).
+       Avoid the SDK's x87 ceilf here even with separate integer kernels. */
     if(!(p>0.5f)) return 0;
     if(p>(float)end+0.5f)return end;
-    return (int)ceilf(p-0.5f);
+    const float q=p-0.5f;
+    const int i=(int)q;
+    return i+(q>(float)i);
 }
 static int fixed(float x) {
     if(x>8192.f)x=8192.f;else if(x<-8192.f)x=-8192.f;
@@ -252,10 +272,22 @@ static bool setupETC(const C3D_Tex*t) {
 #endif
     return true;
 }
-#include "scanline.inl"
 #include "target-depth.inl"
-static void paint(const Draw*d) {
-    if(!target || d->w<=0 || d->h<=0)return;
+#ifdef TMNX_STAGE_COLOR_CACHE
+#if !defined(TMNX_TILE_DEPTH) || !defined(TMNX_TD_TARGET) || defined(TMNX_TD_ROWS) || defined(TMNX_LEGACY_INDEXED_SAMPLING)
+#error "stage color cache needs the owned tile depth plus original cooked resident indexed renderer"
+#endif
+#include "stage-color-cache.inl"
+#endif
+#include "scanline.inl"
+static void paintDraw(const Draw*d
+#ifdef TMNX_TILE_DEPTH
+                      ,PaintDepth *depthWork
+#endif
+) {
+    if(!target||!(d->w>0)||!(d->h>0)||!isfinite(d->w)||!isfinite(d->h)||
+       !isfinite(d->left)||!isfinite(d->top)||!isfinite(d->angle)||
+       !isfinite(d->cx)||!isfinite(d->cy)||!isfinite(d->z))return;
     const C3D_Tex*t=d->texture;td_use(t);
     if(t&&!t->data)return;
     bool rotated=d->angle!=0;
@@ -263,8 +295,10 @@ static void paint(const Draw*d) {
     float x0,y0,x1,y1;
     bounds(d,c,q,&x0,&y0,&x1,&y1);
     const int stride=target->logicalW,hgt=target->logicalH;
+    if(stride<1||stride>1024||hgt<1||hgt>1024||
+       !isfinite(x0)||!isfinite(x1)||!isfinite(y0)||!isfinite(y1))return;
     const int xl=clipFrom(x0,stride),xr=clipFrom(x1,stride),yt=clipFrom(y0,hgt),yb=clipFrom(y1,hgt);
-    if(xl>=xr||yt>=yb)return;
+    if(xl<0||yt<0||xr>stride||yb>hgt||xl>=xr||yt>=yb)return;
     if(target==top)topDirty=true;
     const uint32_t *decoded=NULL,*pal=NULL;
     if(t){
@@ -278,6 +312,17 @@ static void paint(const Draw*d) {
     const bool originalTest=doTest;
 #endif
     doTest=boundCheck(target,vDepth,writeZ,doTest);
+    /* Keep the pre-tile eligibility for ETC's direct-copy sampling path.
+       The new bounds may remove comparisons, not select different sampling. */
+    const bool etcDirectDepth=!doTest;
+#ifdef TMNX_TILE_DEPTH
+    const unsigned tileFlags=tileDepthBegin(depthWork,target,
+        (TmnxZRect){(unsigned)xl,(unsigned)yt,(unsigned)xr,(unsigned)yb},vDepth,doTest,writeZ);
+    if(tileFlags&TMNX_ZREJECT){depthWork->handled=true;return;}
+    doTest=(tileFlags&TMNX_ZTEST)!=0;
+    /* Generic loops keep their original write and sampling options.
+       Only exact store-eliding paths may clear the original write bit. */
+#endif
 #ifdef TMNX_BOUND_REPORT
     if(originalTest&&!doTest)boundObserve(t?(unsigned)t->fmt:14u,(unsigned)((xr-xl)*(yb-yt)));
 #endif
@@ -305,7 +350,18 @@ static void paint(const Draw*d) {
     /* Rect/fade hot path avoids transforming or sampling each pixel. */
     if(!t&&all&&!rotated){
         unsigned a=d->color>>24;
-        if(s.alpha&&!testValue(a,(unsigned)s.aRef,s.aFunc))return;
+        if(s.alpha&&!testValue(a,(unsigned)s.aRef,s.aFunc)){
+#ifdef TMNX_TILE_DEPTH
+            depthWork->handled=true;
+#endif
+            return;
+        }
+#ifdef TMNX_TILE_DEPTH
+        if(depthWork->ranges){
+            if(!(tileFlags&TMNX_ZWRITE))writeZ=depthWork->mayWrite=false;
+            depthWork->full=writeZ&&!doTest;
+        }
+#endif
         if(normal&&solidPaint(color,z,stride,xl,xr,yt,yb,vDepth,d->color,doTest,writeZ,writeC))return;
         if(!doTest&&normal&&writeC&&a==255){
             for(int y=yt;y<yb;y++){
@@ -332,13 +388,16 @@ static void paint(const Draw*d) {
        placement samples texel centers at a 1:1 scale. Exact rows can be
        copied directly after decoding; overlays still blend over them. */
     if(t&&t->fmt==GPU_ETC1&&normal&&!custom&&all&&!weight&&va==255&&
-        !rotated&&ax==d->w&&by==d->h&&bx==0&&ay==0&&!doTest&&writeC){
+        !rotated&&ax==d->w&&by==d->h&&bx==0&&ay==0&&etcDirectDepth&&writeC){
         float fx=originX+(float)xl-d->left,fy=originY+(float)yt-d->top;
         if(fx==floorf(fx)&&fy==floorf(fy)&&fx>=0&&fy>=0&&fx+xr-xl<=t->width&&fy+yb-yt<=t->height){
             unsigned ox=(unsigned)fx&~7u,oy=(unsigned)fy&~7u;
             unsigned endx=((unsigned)fx+(unsigned)(xr-xl)+7u)&~7u;
             unsigned endy=((unsigned)fy+(unsigned)(yb-yt)+7u)&~7u;
             if(setupETCWindow(t,ox,oy,endx-ox,endy-oy)){
+#ifdef TMNX_TILE_DEPTH
+                if(depthWork->ranges)depthWork->full=writeZ;
+#endif
                 const uint32_t *row=etc+((unsigned)fy-etcY)*etcW+(unsigned)fx-etcX;
                 for(int y=yt;y<yb;y++,row+=etcW){
                     memcpy(color+y*stride+xl,row,(unsigned)(xr-xl)*sizeof(*row));
@@ -362,7 +421,15 @@ static void paint(const Draw*d) {
     /* Axis-aligned sprite hot path: fixed point x advance, a Morton row
        calculated once per scanline, no float work in the pixel loop. */
     if(t&&normal&&!custom&&all&&!weight&&!rotated&&!linear&&bx==0&&ay==0){
-        if(nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,0.0f,0.0f,va,vDepth,doTest,writeZ,writeC))return;
+#ifdef TMNX_STAGE_COLOR_CACHE
+        if(stageColorPaint(d,t,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,va,
+                           vDepth,doTest,writeZ,writeC,depthWork))return;
+#endif
+        if(nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,0.0f,0.0f,va,vDepth,doTest,writeZ,writeC
+#ifdef TMNX_TILE_DEPTH
+                        ,depthWork
+#endif
+        ))return;
         int step=fixed(ax/d->w),start=fixed(originX+((float)xl+0.5f-d->left)*ax/d->w);
         for(int y=yt;y<yb;y++){
             unsigned sy=clampIndex((int)floorf(originY+((float)y+0.5f-d->top)*by/d->h),t->height);
@@ -381,7 +448,11 @@ static void paint(const Draw*d) {
         }
         return;
     }
-    if(t&&!rotated&&all&&!linear&&normal&&!custom&&!weight&&(bx!=0||ay!=0)&&nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,bx,ay,va,vDepth,doTest,writeZ,writeC))return;
+    if(t&&!rotated&&all&&!linear&&normal&&!custom&&!weight&&(bx!=0||ay!=0)&&nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,bx,ay,va,vDepth,doTest,writeZ,writeC
+#ifdef TMNX_TILE_DEPTH
+                        ,depthWork
+#endif
+    ))return;
     if(t&&!rotated&&all&&!linear&&custom&&thresholdPaint(d,t,color,z,stride,xl,xr,yt,yb,originX,originY,ax,bx,ay,by,vDepth,doTest,writeZ,writeC))return;
 #ifdef TMNX_SHADER_TABLE
     if(t&&!rotated&&all&&!linear&&t->fmt==GPU_L8&&pal&&(custom||weight||!normal)&&
@@ -414,18 +485,42 @@ static void paint(const Draw*d) {
     }
 }
 
+static void paint(const Draw*d){
+#ifdef TMNX_TILE_DEPTH
+    PaintDepth work={0};
+    paintDraw(d,&work);
+    tileDepthFinish(&work);
+#else
+    paintDraw(d);
+#endif
+}
+
 extern void tmnxAudioServiceDuringDraw(void);
 void C2D_Flush(void) {
     if(!queued)return;
     /* Upstream may have an asynchronous sheet decode. A CPU draw needs the
        completed bytes immediately, not only before the PICA frame submits. */
     dataDecodeFinish();
+#ifdef TMNX_FRAME_TRACE
+    const bool capture=tmnxFrameTraceInDraw();
+    uint64_t rawBegin;
+    const uint64_t begin=capture?tmnxFrameTraceGameTick(&rawBegin):svcGetSystemTick();
+#else
     uint64_t begin=svcGetSystemTick();
+#endif
     for(unsigned i=0;i<queued;i++){
         paint(&queue[i]);
         tmnxAudioServiceDuringDraw();
     }
-    queued=0;rasterTicks+=svcGetSystemTick()-begin;
+    queued=0;
+#ifdef TMNX_FRAME_TRACE
+    uint64_t rawEnd;
+    const uint64_t end=capture?tmnxFrameTraceGameTick(&rawEnd):svcGetSystemTick();
+    rasterTicks+=end-begin;
+    if(capture)tmnxFrameTraceRaster(rawBegin,rawEnd);
+#else
+    rasterTicks+=svcGetSystemTick()-begin;
+#endif
 }
 static void submit(Draw *d){
     if(queued&&(queued==MAX_BATCH||queue[queued-1].texture!=d->texture))C2D_Flush();
@@ -433,7 +528,13 @@ static void submit(Draw *d){
 }
 static void copyPalette(const uint8_t*src,unsigned n) {
     palette[0]=0; /* source index 0 is always clear */
-    for(unsigned i=1;i<256;i++)palette[i]=i<n?rgba(src[4*i],src[4*i+1],src[4*i+2],src[4*i+3]):0;
+    paletteBinary=true;
+    for(unsigned i=1;i<n;i++){
+        const unsigned a=src[4*i+3];
+        palette[i]=rgba(src[4*i],src[4*i+1],src[4*i+2],a);
+        if(a&&a!=255)paletteBinary=false;
+    }
+    for(unsigned i=n;i<256;i++)palette[i]=0;
 }
 bool palInit(void) {return true;}
 const char *palSummary(void) {return "Xbox CPU indexed RGBA lookup; exact 8-bit palette and alpha";}
@@ -496,7 +597,12 @@ C3D_RenderTarget *C3D_RenderTargetCreate(int w,int h,int color,int depth){
 C3D_RenderTarget *C2D_CreateScreenTarget(int screen,int eye){
     if(eye!=GFX_LEFT)return NULL; /* Xbox has one view, not stereo. */
     if(screen==GFX_TOP){
-        if(!top)top=targetNew(240,400,400,240);
+        if(!top){
+            top=targetNew(240,400,400,240);
+#ifdef TMNX_TILE_DEPTH
+            if(top)tileDepthCleared(top); /* Owned calloc-zeroed depth. */
+#endif
+        }
         return top;
     }
     if(screen==GFX_BOTTOM){
@@ -509,16 +615,33 @@ void C3D_RenderTargetDelete(C3D_RenderTarget *t){
     if(!t)return;
     if(target==t){C2D_Flush();target=NULL;}
     boundInvalidate(t);
-    if(top==t)top=NULL;
+#ifdef TMNX_TILE_DEPTH
+    tmnxZInvalidate(&tileDepth,t);
+#endif
+    if(top==t){
+#ifdef TMNX_STAGE_COLOR_CACHE
+        stageColorDrop();
+#endif
+        top=NULL;
+    }
     if(bottom==t)bottom=NULL;
     framebufferBytes-=sizeof(*t)+(size_t)t->logicalW*t->logicalH*8;
     free(t->frameBuf.colorBuf);free(t->depth);free(t);
 }
-void C2D_SceneBegin(C3D_RenderTarget *t){C2D_Flush();target=t;}
+void C2D_SceneBegin(C3D_RenderTarget *t){
+    C2D_Flush();target=t;
+#ifdef TMNX_TILE_DEPTH
+    (void)tileDepthMatches(t);
+#endif
+}
 void C2D_SceneSize(float w,float h,bool tilted){
     if(!target) return;
     if((int)(w*h)!=(int)(target->frameBuf.width*target->frameBuf.height))return;
     C2D_Flush();
+#ifdef TMNX_TILE_DEPTH
+    if(target->logicalW!=(int)(tilted?h:w)||target->logicalH!=(int)(tilted?w:h))
+        tmnxZInvalidate(&tileDepth,target);
+#endif
     target->logicalW=(int)(tilted?h:w);target->logicalH=(int)(tilted?w:h);
 }
 void C2D_TargetClear(C3D_RenderTarget *t,u32 c){
@@ -530,6 +653,9 @@ void C2D_TargetClear(C3D_RenderTarget *t,u32 c){
     else for(size_t i=0;i<n;i++)p[i]=c;
     memset(z,0,n*sizeof(*z));
     boundCleared(t);
+#ifdef TMNX_TILE_DEPTH
+    tileDepthCleared(t);
+#endif
     if(t==top)topDirty=true;
 }
 void C2D_SetTintMode(int mode){
@@ -548,7 +674,11 @@ void C3D_Fini(void){
     free(etc);etc=NULL;etcCapacity=0;etcKey=NULL;
 }
 bool C3D_FrameBegin(int flags){
-    (void)flags;C2D_Flush();rasterTicks=0;frameStart=svcGetSystemTick();return active;
+    (void)flags;C2D_Flush();rasterTicks=0;frameStart=svcGetSystemTick();
+#ifdef TMNX_STAGE_COLOR_CACHE
+    stageColorFrameBegin();
+#endif
+    return active;
 }
 void C3D_FrameEnd(int flags){__wrap_C3D_FrameEnd((uint8_t)flags);}
 static unsigned rgb565(uint32_t rgba){return ((rgba&0xf8)<<8)|((rgba&0xfc00)>>5)|((rgba&0xf80000)>>19);}

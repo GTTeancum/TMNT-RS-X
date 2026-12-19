@@ -4,6 +4,9 @@
 #include <3ds.h>
 #include <stdio.h>
 #include <stdatomic.h>
+#ifdef TMNX_FRAME_TRACE
+#include "tmnx-frame-trace.h"
+#endif
 #include <string.h>
 #include "ndsp_xbox.h"
 #ifndef TMNX_NDSP_TEST
@@ -41,6 +44,16 @@ static Voice voice[CHANNELS];
 static Buffer music_pending[2];
 static int master = GAIN_ONE;
 static TmnxAudioStats stats;
+#ifdef TMNX_FRAME_TRACE
+/* Single existing SDL callback producer. Publish lifetime mixed output
+ * frames modulo 2^32, not DMA consumption or the music stream's position. */
+static uint32_t traceMixedFrames;
+_Static_assert(__atomic_always_lock_free(sizeof(traceMixedFrames), 0), "single-word mixer receipt");
+uint32_t tmnxFrameTraceMixedFrames(void)
+{
+    return __atomic_load_n(&traceMixedFrames, __ATOMIC_RELAXED);
+}
+#endif
 /* A scene owns the DSP voices, not the console AC97 endpoint. SDL serializes
  * its callback with this device lock. Neither old buffers nor statistics
  * survive a logical scene close/reopen. */
@@ -229,6 +242,10 @@ static void SDLCALL sdl_callback(void *userdata, Uint8 *bytes, int len)
     render_stereo((int16_t *)bytes, (unsigned)len / 4u);
     uint64_t elapsed = SDL_GetPerformanceCounter() - start;
     if (elapsed > stats.max_callback_ticks) stats.max_callback_ticks = elapsed;
+#ifdef TMNX_FRAME_TRACE
+    const uint32_t prior = __atomic_load_n(&traceMixedFrames, __ATOMIC_RELAXED);
+    __atomic_store_n(&traceMixedFrames, prior + (unsigned)len / 4u, __ATOMIC_RELAXED);
+#endif
 }
 #endif
 
@@ -380,6 +397,40 @@ void ndspChnWaveBufClear(int ch)
 {
     if (good(ch)) { audio_lock(); clear_queue(&voice[ch]); audio_unlock(); }
 }
+static void queue_buffer(Buffer *b, ndspWaveBuf *wave)
+{
+    b->owner = wave;
+    b->bytes = wave->data_adpcm;
+    b->samples = wave->nsamples;
+    b->set_state = wave->adpcm_data != NULL;
+    if (b->set_state) b->state = *wave->adpcm_data;
+    b->loop = wave->looping;
+    atomic_store_explicit(&wave->status, NDSP_WBUF_QUEUED, memory_order_release);
+}
+
+/* A stereo effect owns two fresh SFX voices. Publish both under the
+ * same lock: a callback must not consume the first side on its own. */
+bool tmnxAudioQueueSfxPair(int l, ndspWaveBuf *left, int r, ndspWaveBuf *right)
+{
+    if (!good(l) || !good(r) || l < 2 || r < 2 || l == r ||
+        !left || !right || left == right ||
+        !left->data_adpcm || !right->data_adpcm || !left->nsamples ||
+        left->nsamples != right->nsamples || left->looping != right->looping)
+        return false;
+    audio_lock();
+    Voice *a = &voice[l], *b = &voice[r];
+    if (!logical_live || available(a) || available(b)) {
+        ++stats.rejected_buffers;
+        audio_unlock();
+        return false;
+    }
+    queue_buffer(&a->queue[a->read], left);
+    queue_buffer(&b->queue[b->read], right);
+    a->count = b->count = 1;
+    audio_unlock();
+    return true;
+}
+
 void ndspChnWaveBufAdd(int ch, ndspWaveBuf *wave)
 {
     if (!wave) return;
@@ -413,13 +464,7 @@ void ndspChnWaveBufAdd(int ch, ndspWaveBuf *wave)
         return;
     }
     Buffer *b = ch < 2 ? &music_pending[ch] : &v->queue[(v->read + v->count++) % QSIZE];
-    b->owner = wave;
-    b->bytes = wave->data_adpcm;
-    b->samples = wave->nsamples;
-    b->set_state = wave->adpcm_data != NULL;
-    if (b->set_state) b->state = *wave->adpcm_data;
-    b->loop = wave->looping;
-    atomic_store_explicit(&wave->status, NDSP_WBUF_QUEUED, memory_order_release);
+    queue_buffer(b, wave);
     /* Main thread supplies the two sides separately; the callback consumes an
      * inseparable pair, including when it interrupts a block submission. */
     if (ch < 2 && music_pending[0].owner && music_pending[1].owner) {

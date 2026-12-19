@@ -1,0 +1,135 @@
+--- a/source/save.c
++++ b/source/save.c
+@@ -8,4 +8,7 @@
+ 
+ #include "data.h"
++#ifdef TMNX_XBOX
++#include "tmnx-exit-receipts.h"
++#endif
+ 
+ // The save, and the new one written beside it before it takes its place: power lost or the app closed while saving
+@@ -161,4 +164,64 @@
+ static bool       gCopyPending;
+ 
++#ifdef TMNX_XBOX
++/* Producer tickets belong to the title thread; the queued ticket travels
++ * with gCopy under the existing copy lock. Only an actual writeSave records
++ * completion, under gFileLock or on the no-writer synchronous path. */
++static uint32_t gSaveRequested, gSaveQueued, gSaveSuperseded;
++static bool gSaveTicketExhausted;
++static struct {
++	uint32_t ticket;
++	bool ok;
++} gSaveCompleted, gSaveQueueCompleted;
++
++static uint32_t beginSaveReceipt(void)
++{
++	if (gSaveRequested == UINT32_MAX) {
++		gSaveTicketExhausted = true; /* Save still happens; tracking fails closed. */
++		return 0;
++	}
++	return ++gSaveRequested;
++}
++
++static void completeSaveReceipt(uint32_t ticket, bool queued, bool ok)
++{
++	if (!ticket)
++		return;
++	gSaveCompleted.ticket = ticket;
++	gSaveCompleted.ok = ok;
++	if (queued) {
++		gSaveQueueCompleted.ticket = ticket;
++		gSaveQueueCompleted.ok = ok;
++	}
++}
++
++/* Not a polling API: the caller has joined all workers; neither lock survives. */
++TmnxSaveExitReceipt tmnxSaveReceiptAfterWorkersStopped(void)
++{
++	TmnxSaveExitReceipt r = {
++		.latestRequest = gSaveRequested,
++		.lastCompleted = gSaveCompleted.ticket,
++		.latestQueued = gSaveQueued,
++		.latestResult = TMNX_SAVE_NO_REQUEST,
++		.queuedResult = TMNX_SAVE_NO_REQUEST,
++		.durability = TMNX_SAVE_DURABILITY_UNATTESTED,
++	};
++	if (gSaveTicketExhausted) {
++		r.latestResult = r.queuedResult = TMNX_SAVE_RESULT_UNCONFIRMED;
++		return r;
++	}
++	if (gSaveRequested)
++		r.latestResult = gSaveRequested != gSaveCompleted.ticket ?
++			TMNX_SAVE_RESULT_UNCONFIRMED : gSaveCompleted.ok ?
++			TMNX_SAVE_WRITE_REPORTED_OK : TMNX_SAVE_WRITE_REPORTED_FAILURE;
++	if (gSaveQueued)
++		r.queuedResult = gSaveQueued == gSaveSuperseded ?
++			TMNX_SAVE_QUEUE_SUPERSEDED : gSaveQueued != gSaveQueueCompleted.ticket ?
++			TMNX_SAVE_RESULT_UNCONFIRMED : gSaveQueueCompleted.ok ?
++			TMNX_SAVE_WRITE_REPORTED_OK : TMNX_SAVE_WRITE_REPORTED_FAILURE;
++	return r;
++}
++#endif
++
+ static void writerMain(void* arg)
+ {
+@@ -170,10 +233,19 @@
+ 		LightLock_Lock(&gCopyLock);
+ 		bool pending = gCopyPending;
++#ifdef TMNX_XBOX
++		uint32_t ticket = gSaveQueued;
++#endif
+ 		if (pending)
+ 			gWriting = gCopy;
+ 		gCopyPending = false;
+ 		LightLock_Unlock(&gCopyLock);
+-		if (pending)
+-			writeSave(&gWriting);
++		if (pending) {
++			bool ok = writeSave(&gWriting);
++#ifdef TMNX_XBOX
++			completeSaveReceipt(ticket, true, ok);
++#else
++			(void)ok;
++#endif
++		}
+ 		LightLock_Unlock(&gFileLock);
+ 	}
+@@ -196,4 +268,7 @@
+ 	LightLock_Lock(&gCopyLock);
+ 	gCopy = *saveGet();
++#ifdef TMNX_XBOX
++	gSaveQueued = beginSaveReceipt();
++#endif
+ 	gCopyPending = true;
+ 	LightLock_Unlock(&gCopyLock);
+@@ -203,12 +278,28 @@
+ bool saveWrite(void)
+ {
+-	if (!gWriter)
++	if (!gWriter) {
++#ifdef TMNX_XBOX
++		uint32_t ticket = beginSaveReceipt();
++		bool ok = writeSave(saveGet());
++		completeSaveReceipt(ticket, false, ok);
++		return ok;
++#else
+ 		return writeSave(saveGet());
++#endif
++	}
+ 	// (the writer's write finished first; one it hasn't begun is this one's to make)
+ 	LightLock_Lock(&gFileLock);
+ 	LightLock_Lock(&gCopyLock);
++#ifdef TMNX_XBOX
++	if (gCopyPending)
++		gSaveSuperseded = gSaveQueued;
++	uint32_t ticket = beginSaveReceipt();
++#endif
+ 	gCopyPending = false;
+ 	LightLock_Unlock(&gCopyLock);
+ 	bool ok = writeSave(saveGet());
++#ifdef TMNX_XBOX
++	completeSaveReceipt(ticket, false, ok);
++#endif
+ 	LightLock_Unlock(&gFileLock);
+ 	return ok;

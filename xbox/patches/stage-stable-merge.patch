@@ -1,0 +1,23 @@
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -292,6 +292,10 @@
+ 	if (from != items)
+ 		memcpy(items, from, n * sizeof(DrawItem));
+ }
++
++#if defined(TMNX_XBOX) && defined(TMNX_STAGE_MERGE)
++#include "tmnx-stage-merge.inl"
++#endif
+ 
+ // Back-to-front order: by priority layer, then (outside background layers) by Y like the game.
+ static double sortKey(const Stage* st, int priority, float y)
+@@ -987,6 +991,9 @@
+ 		double hookKey = shadowPriority >= 0 ? shadowPriority * 100000.0f + 99998.0f : sortKey(st, actorPriority, -2);
+ 		items[n++] = (DrawItem){ hookKey, 7, (uint16_t)(shadowPriority >= 0 ? shadowPriority : actorPriority), 0 };
+ 	}
++#if defined(TMNX_XBOX) && defined(TMNX_STAGE_MERGE)
++	if (!tmnxStageMergeFinite(items, items + capacity, n))
++#endif
+ 	sortDrawItems(items, items + capacity, n);
+ 
+ 	for (uint32_t k = 0; k < n; k++) {

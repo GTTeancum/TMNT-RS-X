@@ -51,3 +51,37 @@ static inline bool boundCheck(const C3D_RenderTarget *t,uint32_t vDepth,bool wri
     if(writeZ&&vDepth>b->maximum)b->maximum=vDepth;
     return doTest;
 }
+
+#ifdef TMNX_TILE_DEPTH
+typedef struct {
+    TmnxDepthRanges *ranges;
+    TmnxZRect clip;
+    TmnxZPlan plan;
+    TmnxZMode mode;
+    uint32_t value;
+    bool mayWrite,full,handled;
+} PaintDepth;
+
+/* Only the stock-size top target is tracked. Offscreen targets are not
+ * accidentally adopted and cannot invalidate a live top target on switch. */
+static inline void tileDepthCleared(const C3D_RenderTarget *t){
+    if(t&&t==top)tmnxZCleared(&tileDepth,t,t->depth,(unsigned)t->logicalW,(unsigned)t->logicalH);
+}
+static inline bool tileDepthMatches(const C3D_RenderTarget *t){
+    return t&&tmnxZMatches(&tileDepth,t,t->depth,(unsigned)t->logicalW,(unsigned)t->logicalH);
+}
+static inline unsigned tileDepthBegin(PaintDepth *d,const C3D_RenderTarget *t,TmnxZRect clip,
+                                      uint32_t value,bool test,bool write){
+    const unsigned old=(test?TMNX_ZTEST:0u)|(write?TMNX_ZWRITE:0u);
+    if(!tileDepthMatches(t)||!old)return old;
+    const TmnxZMode mode=!test?TMNX_ZALWAYS:s.zFunc==GPU_GEQUAL?TMNX_ZGE:
+                                          s.zFunc==GPU_GREATER?TMNX_ZGT:TMNX_ZUNKNOWN;
+    *d=(PaintDepth){.ranges=&tileDepth,.clip=clip,.mode=mode,.value=value,.mayWrite=write};
+    d->plan=tmnxZPlan(&tileDepth,clip,value,mode,write);
+    return d->plan.flags;
+}
+static inline void tileDepthFinish(const PaintDepth *d){
+    if(d->ranges&&d->mayWrite&&!d->handled)
+        tmnxZRecord(d->ranges,d->clip,d->value,d->full);
+}
+#endif

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
-typedef struct { const uint8_t *keys,*blocks; unsigned shift,mask,bytes,cols,raw; } TmTd;
+typedef struct TmTd { const uint8_t *keys,*blocks; unsigned shift,mask,bytes,cols,raw; } TmTd;
 static uint32_t td_rd(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
 static bool td_open(TmTd *m,const uint8_t *p,size_t size,unsigned expected){
     if(!m||!p||size<36||p[0]!='T'||p[1]!='D'||p[2]!='0'||p[3]!='1')return false;
@@ -20,12 +20,12 @@ static bool td_open(TmTd *m,const uint8_t *p,size_t size,unsigned expected){
     }
     *m=(TmTd){p+t,p+base,s,(1u<<s)-1,w,distinct,raw};return true;
 }
-static inline const uint8_t* td_block(const TmTd *m,unsigned offset){
+static inline __attribute__((always_inline)) const uint8_t* td_block(const TmTd *m,unsigned offset){
     const uint8_t *p=m->keys+(offset>>m->shift)*m->bytes;
     unsigned id=p[0]+(m->bytes==2?(unsigned)p[1]<<8:0);
     return m->blocks+(id<<m->shift);
 }
-static inline uint8_t td_byte(const TmTd*m,unsigned where){return td_block(m,where)[where&m->mask];}
+static inline __attribute__((always_inline)) uint8_t td_byte(const TmTd*m,unsigned where){return td_block(m,where)[where&m->mask];}
 #ifndef TMNX_TD_VALIDATOR_ONLY
 #ifdef TMNX_TD_TARGET
 const TmTd *tmnxTdLookup(const void*);

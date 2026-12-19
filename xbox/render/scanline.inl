@@ -197,10 +197,15 @@ static bool a8DepthRows(const Draw*d,const C3D_Tex*t,uint32_t *z,int stride,int 
             start=end;
         }
         if(nsp){
-#if defined(TMNX_DEPTH_LANES) && defined(TMNX_RASTER_LANES) && defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
+#if defined(TMNX_DEPTH_LANES) && defined(TMNX_RASTER_LANES) && defined(TMNX_XBOX_MMX_KERNELS)
             for(int gy=y;gy<next;gy++){
                 uint32_t *out=z+gy*stride+xl;
-                for(unsigned k=0;k<nsp;k++)laneDepthSpan(out+spans[k].first,spans[k].end-spans[k].first,zMax,vDepth,useZ);
+                for(unsigned k=0;k<nsp;k++){
+                    const unsigned first=spans[k].first,end=spans[k].end;
+                    if(end-first>=12)tmnxMmxDepthSpan(out+first,end-first,zMax,vDepth,useZ);
+                    else for(unsigned x=first;x<end;x++)
+                        if(!useZ||out[x]<=zMax)out[x]=vDepth;
+                }
             }
 #else
             if(useZ)for(int gy=y;gy<next;gy++){
@@ -220,7 +225,11 @@ static bool a8DepthRows(const Draw*d,const C3D_Tex*t,uint32_t *z,int stride,int 
 #endif
 static bool nearestPaint(const Draw*d,const C3D_Tex*t,const uint32_t*decoded,const uint32_t*pal,uint32_t *color,uint32_t *z,int stride,
                          int xl,int xr,int yt,int yb,float originX,float originY,float ax,float by,float bx,float ay,
-                         unsigned va,uint32_t vDepth,bool doTest,bool writeZ,bool writeC) {
+                         unsigned va,uint32_t vDepth,bool doTest,bool writeZ,bool writeC
+#ifdef TMNX_TILE_DEPTH
+                         ,PaintDepth *depthWork
+#endif
+) {
     unsigned width=(unsigned)(xr-xl);
     if(width>1024||width*(unsigned)(yb-yt)<512||!writeZ)return false;
 #ifdef TMNX_A8_DEPTH_EXPERIMENT
@@ -238,6 +247,12 @@ static bool nearestPaint(const Draw*d,const C3D_Tex*t,const uint32_t*decoded,con
     const unsigned zMax=vDepth-(doTest&&s.zFunc==GPU_GREATER?1u:0u);
     const bool useZ=doTest&&(s.zFunc==GPU_GEQUAL||s.zFunc==GPU_GREATER);
     if(!writeC&&!alphaReq){
+#ifdef TMNX_TILE_DEPTH
+        if(depthWork->ranges){
+            if(!(depthWork->plan.flags&TMNX_ZWRITE)){depthWork->handled=true;return true;}
+            depthWork->full=!useZ;
+        }
+#endif
         for(int y=yt;y<yb;y++){
             uint32_t *row=z+y*stride+xl;
             if(!useZ)for(unsigned x=0;x<width;x++)row[x]=vDepth;
@@ -265,9 +280,12 @@ static bool nearestPaint(const Draw*d,const C3D_Tex*t,const uint32_t*decoded,con
             xOff[i]=decoded?sx:tiledX(sx);
         }
     }
-#if defined(TMNX_RASTER_LANES) && defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
-    if(!decoded&&t->fmt==GPU_L8&&pal&&va==255&&laneIndex(d,t,pal,color,z,stride,xl,yt,yb,width,xOff,packed,originX,originY,bx,by,vDepth,zMax,alphaReq,useZ,writeC))return true;
+    if(!decoded&&t->fmt==GPU_L8&&pal&&mappedIndexedPaint(d,t,pal,color,z,stride,xl,yt,yb,width,
+        xOff,packed,originX,originY,bx,by,va,vDepth,zMax,alphaReq,useZ,writeC
+#ifdef TMNX_TILE_DEPTH
+        ,depthWork
 #endif
+    ))return true;
 #ifdef TMNX_BINARY_PALETTE_EXPERIMENT
     /* This palette class allows a strictly bit-exact cutout instead of
        attempting the ordinary source-alpha blend for every visible pixel. */
@@ -360,6 +378,9 @@ static bool nearestPaint(const Draw*d,const C3D_Tex*t,const uint32_t*decoded,con
 #undef TMNX_FORMAT
 #undef TMNX_STATES
 #undef TMNX_ROW
+#ifdef TMNX_TILE_DEPTH
+    if(depthWork->ranges)depthWork->full=!useZ&&!alphaReq;
+#endif
     return true;
 }
 
@@ -444,25 +465,10 @@ static bool thresholdPaint(const Draw*d,const C3D_Tex*t,uint32_t *color,uint32_t
     return true;
 }
 
-/* Two identical solid pixels per Pentium III MMX register. The quotient uses
- * the renderer's exact byte rounding, not the GPU/destination's approximate
- * blending. Never change rectangle coverage or any side/depth effect. */
-#if defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
-#include <mmintrin.h>
-static inline __m64 read2(const uint32_t *p){
-    __m64 v;memcpy(&v,p,sizeof v);return v;
-}
-static inline void write2(uint32_t *dst,__m64 v){memcpy(dst,&v,sizeof v);}
-static inline __m64 div255Words(__m64 v){return _mm_srli_pi16(_mm_add_pi16(v,_mm_srli_pi16(v,8)),8);}
-static inline __m64 blend2(__m64 dst,__m64 pre,__m64 factor,__m64 zero){
-    __m64 lo=_mm_add_pi16(pre,_mm_mullo_pi16(_mm_unpacklo_pi8(dst,zero),factor));
-    __m64 hi=_mm_add_pi16(pre,_mm_mullo_pi16(_mm_unpackhi_pi8(dst,zero),factor));
-    return _mm_packs_pu16(div255Words(lo),div255Words(hi));
-}
-#endif
+/* Validate and reduce blend/depth state before crossing the MMX boundary. */
 static bool solidPaint(uint32_t *color,uint32_t *z,int stride,int xl,int xr,int yt,int yb,
                         uint32_t vDepth,uint32_t rgba,bool doTest,bool writeZ,bool writeC){
-#if defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
+#ifdef TMNX_XBOX_MMX_KERNELS
     const int n=xr-xl;
     if(n*(yb-yt)<192||!writeC)return false;
     if(doTest&&s.zFunc==GPU_GREATER&&!vDepth)return true;
@@ -470,46 +476,8 @@ static bool solidPaint(uint32_t *color,uint32_t *z,int stride,int xl,int xr,int 
     const bool useZ=doTest&&(s.zFunc==GPU_GEQUAL||s.zFunc==GPU_GREATER);
     const unsigned a=rgba>>24;
     if(!a&&!writeZ)return true;
-    __m64 zz=_mm_set1_pi32((int)vDepth),lim=_mm_set1_pi32((int)zMax);
-    __m64 fill=_mm_set1_pi32((int)rgba);
-    __m64 zero=_mm_setzero_si64(), factor=_mm_set1_pi16((short)(255-a));
-    __m64 pre=_mm_add_pi16(_mm_mullo_pi16(_mm_unpacklo_pi8(fill,zero),_mm_set1_pi16((short)a)),_mm_set1_pi16(128));
-    for(int y=yt;y<yb;y++){
-        uint32_t *c=color+y*stride+xl,*dp=writeZ||useZ?z+y*stride+xl:NULL;
-        int x=0;
-        if(!useZ){
-            if(writeZ)for(;x+1<n;x+=2)write2(dp+x,zz);
-            if(writeZ&&x<n)dp[x]=vDepth;
-            x=0;
-            if(a==255){for(;x+1<n;x+=2)write2(c+x,fill);}
-            else if(a){for(;x+1<n;x+=2)write2(c+x,blend2(read2(c+x),pre,factor,zero));}
-            else continue;
-            for(;x<n;x++)c[x]=blendNormal(rgba,c[x]);
-        }else {
-            for(;x+1<n;x+=2){
-                __m64 fail=_mm_cmpgt_pi32(read2(dp+x),lim);
-                uint32_t fail2[2];memcpy(fail2,&fail,8);
-                if(!fail2[0]&&!fail2[1]){
-                    if(writeZ)write2(dp+x,zz);
-                    if(a)write2(c+x,a==255?fill:blend2(read2(c+x),pre,factor,zero));
-                }else{
-                    if(!fail2[0]){
-                        if(writeZ)dp[x]=vDepth;
-                        if(a)c[x]=blendNormal(rgba,c[x]);
-                    }
-                    if(!fail2[1]){
-                        if(writeZ)dp[x+1]=vDepth;
-                        if(a)c[x+1]=blendNormal(rgba,c[x+1]);
-                    }
-                }
-            }
-            if(x<n&&dp[x]<=zMax){
-                if(writeZ)dp[x]=vDepth;
-                if(a)c[x]=blendNormal(rgba,c[x]);
-            }
-        }
-    }
-    _mm_empty(); /* On stock Xbox this restores x87/MMX shared register state. */
+    tmnxMmxSolid(color+yt*stride+xl,(writeZ||useZ)?z+yt*stride+xl:NULL,
+        (unsigned)stride,(unsigned)n,(unsigned)(yb-yt),vDepth,rgba,zMax,useZ,writeZ);
     return true;
 #else
     (void)color;(void)z;(void)stride;(void)xl;(void)xr;(void)yt;(void)yb;

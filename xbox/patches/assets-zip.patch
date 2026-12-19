@@ -1,0 +1,305 @@
+--- a/source/data.c
++++ b/source/data.c
+@@ -5,4 +5,5 @@
+ #include <arm_acle.h>
+ #include <stdio.h>
++#include "tmnx-stage-assets.h"
+ #include <stdlib.h>
+ #include <string.h>
+@@ -26,5 +27,14 @@
+ }
+ 
+-void dataPath(const char* rel, char* out, size_t size) { snprintf(out, size, TMN_DATA_ROOT "%s", rel); }
++void dataPath(const char* rel, char* out, size_t size)
++{
++#ifdef TMNX_XBOX
++	int n = snprintf(out, size, TMN_DATA_ROOT "%s", rel);
++	if (size && (n < 0 || (size_t)n >= size))
++		out[0] = 0; // never open a truncated virtual asset name
++#else
++	snprintf(out, size, TMN_DATA_ROOT "%s", rel);
++#endif
++}
+ 
+ #ifdef SURVIVAL_TEST
+@@ -91,12 +101,12 @@
+ 		}
+ 	LOG_READ_START;
+-	char path[256];
++	char path[TMNX_STAGE_PATH_CAP];
+ 	dataPath(rel, path, sizeof(path));
+-	FILE* f = fopen(path, "rb");
++	TmnxStageAsset* f = tmnxStageOpen(path);
+ 	if (!f)
+ 		return NULL;
+-	fseek(f, 0, SEEK_END);
+-	long len = ftell(f);
+-	fseek(f, 0, SEEK_SET);
++	tmnxStageSeek(f, 0, SEEK_END);
++	long len = tmnxStageTell(f);
++	tmnxStageSeek(f, 0, SEEK_SET);
+ 	void* data = malloc(len);
+ 	if (!data && decodesPending()) { // (the heap the decodings' files hold: theirs freed first, as without them)
+@@ -104,9 +114,9 @@
+ 		data = malloc(len);
+ 	}
+-	if (data && fread(data, 1, len, f) != (size_t)len) {
++	if (data && tmnxStageRead(data, 1, len, f) != (size_t)len) {
+ 		free(data);
+ 		data = NULL;
+ 	}
+-	fclose(f);
++	tmnxStageClose(f);
+ 	if (size)
+ 		*size = len;
+@@ -118,20 +128,20 @@
+ {
+ 	LOG_READ_START;
+-	char path[256];
++	char path[TMNX_STAGE_PATH_CAP];
+ 	dataPath(rel, path, sizeof(path));
+ 	if (size)
+ 		*size = 0;
+-	FILE* f = fopen(path, "rb");
++	TmnxStageAsset* f = tmnxStageOpen(path);
+ 	if (!f)
+ 		return NULL;
+-	fseek(f, 0, SEEK_END);
+-	long len = ftell(f);
+-	fseek(f, 0, SEEK_SET);
++	tmnxStageSeek(f, 0, SEEK_END);
++	long len = tmnxStageTell(f);
++	tmnxStageSeek(f, 0, SEEK_SET);
+ 	void* data = len > 0 ? linearAlloc((size_t)len) : NULL;
+-	if (data && fread(data, 1, (size_t)len, f) != (size_t)len) {
++	if (data && tmnxStageRead(data, 1, (size_t)len, f) != (size_t)len) {
+ 		linearFree(data);
+ 		data = NULL;
+ 	}
+-	fclose(f);
++	tmnxStageClose(f);
+ 	if (size)
+ 		*size = len > 0 ? (size_t)len : 0;
+--- a/source/audio.c
++++ b/source/audio.c
+@@ -5,4 +5,5 @@
+ #include <math.h>
+ #include <stdio.h>
++#include "tmnx-stage-assets.h"
+ #include <stdlib.h>
+ #include <string.h>
+@@ -805,21 +806,21 @@
+ 	if (!A.ok || A.bankCount >= MAX_BANKS)
+ 		return false;
+-	char rel[96], path[256];
++	char rel[96], path[TMNX_STAGE_PATH_CAP];
+ 	snprintf(rel, sizeof(rel), "sound/%s.bnk", name);
+ 	dataPath(rel, path, sizeof(path)); // (an Old 3DS's in mono: tools/o3ds_variants.py)
+-	FILE* f = fopen(path, "rb");
++	TmnxStageAsset* f = tmnxStageOpen(path);
+ 	if (!f)
+ 		return false;
+-	fseek(f, 0, SEEK_END);
+-	long len = ftell(f);
+-	fseek(f, 0, SEEK_SET);
++	tmnxStageSeek(f, 0, SEEK_END);
++	long len = tmnxStageTell(f);
++	tmnxStageSeek(f, 0, SEEK_SET);
+ 	uint8_t* b = linearAlloc((size_t)len); // (the DSP reads it)
+-	if (!b || fread(b, 1, (size_t)len, f) != (size_t)len || len < 8 || memcmp(b, "TBNK", 4) != 0) {
++	if (!b || tmnxStageRead(b, 1, (size_t)len, f) != (size_t)len || len < 8 || memcmp(b, "TBNK", 4) != 0) {
+ 		if (b)
+ 			linearFree(b);
+-		fclose(f);
++		tmnxStageClose(f);
+ 		return false;
+ 	}
+-	fclose(f);
++	tmnxStageClose(f);
+ 	uint32_t count;
+ 	memcpy(&count, b + 4, 4);
+@@ -1016,5 +1017,5 @@
+ 
+ typedef struct {
+-	FILE*    f;
++	TmnxStageAsset*    f;
+ 	const uint8_t* mem;        // (a preloaded song: its file in memory, read from instead of f)
+ 	size_t   memSize;
+@@ -1057,5 +1058,5 @@
+ static LightEvent    gReaderWake;
+ static LightLock     gReaderLock;
+-static char          gOpenPath[256];
++static char          gOpenPath[TMNX_STAGE_PATH_CAP];
+ static uint8_t       gOpenHead[MUSIC_HEAD];
+ static volatile int  gOpenState; // OPEN_*
+@@ -1069,5 +1070,5 @@
+ #define RETIRED_MAX 4
+ static struct {
+-	FILE*    f;
++	TmnxStageAsset*    f;
+ 	uint8_t* buf[MUSIC_BUFS];
+ 	bool     done; // (the reader's past any read of it: its buffers can go)
+@@ -1084,5 +1085,5 @@
+ 			LightLock_Lock(&gReaderLock);
+ 			// (a song let go of: its file closed; the reader's done with it, here, so its buffers can go)
+-			FILE* retire = NULL;
++			TmnxStageAsset* retire = NULL;
+ 			for (int k = 0; k < gRetiredCount && !retire; k++) {
+ 				int r = (gRetiredFirst + k) % RETIRED_MAX;
+@@ -1095,5 +1096,5 @@
+ 			if (retire) {
+ 				LightLock_Unlock(&gReaderLock);
+-				fclose(retire);
++				tmnxStageClose(retire);
+ 				continue;
+ 			}
+@@ -1105,8 +1106,8 @@
+ 				LightLock_Unlock(&gReaderLock);
+ 				uint8_t head[MUSIC_HEAD];
+-				FILE* f = fopen(path, "rb");
+-				bool ok = f && fread(head, 1, MUSIC_HEAD, f) == MUSIC_HEAD && !memcmp(head, "TMUS", 4);
++				TmnxStageAsset* f = tmnxStageOpen(path);
++				bool ok = f && tmnxStageRead(head, 1, MUSIC_HEAD, f) == MUSIC_HEAD && !memcmp(head, "TMUS", 4);
+ 				if (!ok && f) {
+-					fclose(f);
++					tmnxStageClose(f);
+ 					f = NULL;
+ 				}
+@@ -1122,5 +1123,5 @@
+ 				LightLock_Unlock(&gReaderLock);
+ 				if (f)
+-					fclose(f);
++					tmnxStageClose(f);
+ 				continue;
+ 			}
+@@ -1133,10 +1134,10 @@
+ 			gReadCount--;
+ 			uint32_t gen = gSongGen;
+-			FILE* f = gSong.f;
++			TmnxStageAsset* f = gSong.f;
+ 			long at = gSong.at[i];
+ 			uint8_t* buf = gSong.buf[i];
+ 			size_t size = (size_t)gSong.blockFrames * 16;
+ 			LightLock_Unlock(&gReaderLock);
+-			bool ok = fseek(f, at, SEEK_SET) == 0 && fread(buf, 1, size, f) == size;
++			bool ok = tmnxStageSeek(f, at, SEEK_SET) == 0 && tmnxStageRead(buf, 1, size, f) == size;
+ 			LightLock_Lock(&gReaderLock);
+ 			if (gen == gSongGen)
+@@ -1170,5 +1171,5 @@
+ 			LightLock_Lock(&gReaderLock);
+ 		bool any = gRetiredCount > 0 && (all || gRetired[gRetiredFirst].done);
+-		FILE* f = NULL;
++		TmnxStageAsset* f = NULL;
+ 		uint8_t* buf[MUSIC_BUFS];
+ 		if (any) {
+@@ -1185,5 +1186,5 @@
+ 			return;
+ 		if (f)
+-			fclose(f);
++			tmnxStageClose(f);
+ 		for (int i = 0; i < MUSIC_BUFS; i++)
+ 			if (buf[i])
+@@ -1238,5 +1239,5 @@
+ 	if (!handed) { // (no reader, or no file: a preloaded song's, or one still being opened)
+ 		if (gSong.f)
+-			fclose(gSong.f);
++			tmnxStageClose(gSong.f);
+ 		for (int i = 0; i < MUSIC_BUFS; i++)
+ 			if (gSong.buf[i])
+@@ -1277,5 +1278,5 @@
+ 		gSong.state[i] = ok ? BUF_READY : BUF_FAILED;
+ 	} else if (!gReader) {
+-		bool ok = fseek(gSong.f, gSong.at[i], SEEK_SET) == 0 && fread(gSong.buf[i], 1, size, gSong.f) == size;
++		bool ok = tmnxStageSeek(gSong.f, gSong.at[i], SEEK_SET) == 0 && tmnxStageRead(gSong.buf[i], 1, size, gSong.f) == size;
+ 		gSong.state[i] = ok ? BUF_READY : BUF_FAILED;
+ 	} else {
+@@ -1352,5 +1353,5 @@
+ {
+ 	if (gRemix) {
+-		char rel[160], path[256];
++		char rel[160], path[TMNX_STAGE_PATH_CAP];
+ 		snprintf(rel, sizeof(rel), "music/Remix/%s.mus", song);
+ 		dataPath(rel, path, sizeof(path));
+@@ -1448,5 +1449,5 @@
+ 	gSong.asSound = asSound;
+ 	uint8_t head[MUSIC_HEAD];
+-	char path[256], file[64];
++	char path[TMNX_STAGE_PATH_CAP], file[64];
+ 	if (asSound) // (a sound of its own: never a remix)
+ 		snprintf(file, sizeof(file), "%s", name);
+@@ -1467,9 +1468,9 @@
+ 		readerStart();
+ 		if (!gReader) { // (no reader: opened here)
+-			FILE* f = fopen(path, "rb");
++			TmnxStageAsset* f = tmnxStageOpen(path);
+ 			if (!f)
+ 				return false;
+-			if (fread(head, 1, sizeof(head), f) != sizeof(head) || memcmp(head, "TMUS", 4) != 0) {
+-				fclose(f);
++			if (tmnxStageRead(head, 1, sizeof(head), f) != sizeof(head) || memcmp(head, "TMUS", 4) != 0) {
++				tmnxStageClose(f);
+ 				return false;
+ 			}
+--- a/source/video.c
++++ b/source/video.c
+@@ -4,4 +4,5 @@
+ #include <3ds.h>
+ #include <stdio.h>
++#include "tmnx-stage-assets.h"
+ #include <stdlib.h>
+ #include <string.h>
+@@ -26,5 +27,5 @@
+ // (as many blocks as there's room for, up to the whole video): frame i in slot i % slots once loaded, until released.
+ static struct {
+-	FILE*         f;
++	TmnxStageAsset*         f;
+ 	VideoHeader   hdr;
+ 	uint8_t**     chunks;
+@@ -52,5 +53,5 @@
+ 		}
+ 		u64 t0 = svcGetSystemTick();
+-		size_t got = fread(V.chunks[slot / CHUNK_FRAMES] + (size_t)inChunk * V.hdr.frameBytes, V.hdr.frameBytes, n, V.f);
++		size_t got = tmnxStageRead(V.chunks[slot / CHUNK_FRAMES] + (size_t)inChunk * V.hdr.frameBytes, V.hdr.frameBytes, n, V.f);
+ 		V.readTicks += svcGetSystemTick() - t0;
+ 		V.readBytes += (u64)got * V.hdr.frameBytes;
+@@ -74,5 +75,5 @@
+ 	free(V.chunks);
+ 	if (V.f)
+-		fclose(V.f);
++		tmnxStageClose(V.f);
+ 	memset(&V, 0, sizeof(V));
+ }
+@@ -83,12 +84,12 @@
+ 		return true;
+ 	memset(&V, 0, sizeof(V));
+-	char path[256];
++	char path[TMNX_STAGE_PATH_CAP];
+ 	dataPath(INTRO_VIDEO, path, sizeof(path));
+-	V.f = fopen(path, "rb");
++	V.f = tmnxStageOpen(path);
+ 	if (!V.f)
+ 		return false;
+-	setvbuf(V.f, NULL, _IONBF, 0); // (its reads straight into the ring)
++	tmnxStageStreamDirect(V.f); // (its reads straight into the ring)
+ 	VideoHeader* h = &V.hdr;
+-	if (fread(h, sizeof(*h), 1, V.f) != 1 || h->magic != VIDEO_MAGIC || h->version != VIDEO_VERSION ||
++	if (tmnxStageRead(h, sizeof(*h), 1, V.f) != 1 || h->magic != VIDEO_MAGIC || h->version != VIDEO_VERSION ||
+ 	    h->width > TEX_W || h->height > TEX_H || h->width % 8 || h->height % 8 || !h->fps || !h->frameCount ||
+ 	    h->frameBytes != (u32)(h->width / 8) * (h->height / 8) * 32) {
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -4,4 +4,5 @@
+ #include <math.h>
+ #include <stdio.h>
++#include "tmnx-stage-assets.h"
+ #include <stdlib.h>
+ #include <string.h>
+@@ -29,6 +30,6 @@
+ static void findStages(const char* rel)
+ {
+-	char path[256];
+-	snprintf(path, sizeof(path), TMN_DATA_ROOT "%s", rel);
++	char path[TMNX_STAGE_PATH_CAP];
++	dataPath(rel, path, sizeof(path));
+ 	DIR* dir = opendir(path);
+ 	if (!dir)

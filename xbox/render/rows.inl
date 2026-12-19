@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef TMNX_PRESENT_ROWS_INL
+#define TMNX_PRESENT_ROWS_INL
+#include <stdint.h>
 /* A full 8:5 run using CENTERED nearest source samples, not screen- or game-
    specific. Geometry and letter/pillar boxes still belong to the owner. The
    temporary line is ordinary memory. Never read from the CRTC target. */
@@ -16,3 +19,22 @@ static inline void tmnxP8Row(uint32_t*out,const uint32_t*in,unsigned groups){
   out[0]=out[1]=p0;out[2]=p1;out[3]=out[4]=p2;out[5]=p3;out[6]=out[7]=p4;
  }
 }
+
+#ifdef TMNX_FIXED_SCANOUT_ROWS
+/* Center sampling at 3:2 is floor((2*x + 1)/3): each even
+ * source index occurs once, each odd index occurs twice. A span
+ * can start at an odd index (a 25-source-pixel dirty group). */
+static inline void tmnxP3RowSpan(uint32_t*out,const uint32_t*in,
+                                 unsigned start,unsigned count){
+ if((start&1u)&&count){
+  uint32_t c=tmnxP8Xrgb(*in++);out[0]=out[1]=c;out+=2;--count;
+ }
+ while(count>=2){
+  out[0]=tmnxP8Xrgb(in[0]);
+  uint32_t c=tmnxP8Xrgb(in[1]);out[1]=out[2]=c;
+  out+=3;in+=2;count-=2;
+ }
+ if(count)out[0]=tmnxP8Xrgb(in[0]);
+}
+#endif
+#endif

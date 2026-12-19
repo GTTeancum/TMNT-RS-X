@@ -11,7 +11,21 @@ typedef struct TdLive {
     void *file;
     size_t fileBytes;
     struct TdLive *next;
+#ifdef TMNX_STAGE_COLOR_CACHE
+    uint32_t colorCacheLife;
+#endif
 } TdLive;
+#ifdef TMNX_STAGE_COLOR_CACHE
+/* No alias to an earlier lifetime, even after allocator/descriptor reuse.
+   On theoretical serial exhaustion new adoptions use uncached drawing. */
+static uint32_t tdColorCacheSerial;
+_Static_assert(offsetof(TdLive,sample)==0,"resident dictionary first");
+uint32_t tmnxTdColorCacheLife(const TmTd *resident){
+    /* Caller passes only the live result of tmnxTdLookup on this target. */
+    return resident?((const TdLive*)resident)->colorCacheLife:0;
+}
+extern void tmnxRenderForgetStageColor(uint32_t);
+#endif
 /* Mutated only on the same original load/free thread. The upstream async
    decoder never sees cooked sheets. The CPU presenter drains before free. */
 static TdLive *td_index[128];
@@ -79,6 +93,9 @@ int tmnxTdAdopt(C3D_Tex*t,void*owner,size_t size,uint8_t*highest){
  if(top!=maxIndex)goto bad;
  TdLive*m=malloc(sizeof(*m));if(!m)goto bad;
  m->sample=s;m->file=owner;m->fileBytes=size;
+#ifdef TMNX_STAGE_COLOR_CACHE
+ m->colorCacheLife=tdColorCacheSerial<UINT32_MAX?++tdColorCacheSerial:0;
+#endif
  const unsigned b=td_bucket(m);m->next=td_index[b];if(m->next)td_chained++;td_index[b]=m;
  *t=(C3D_Tex){.width=w,.height=h,.fmt=GPU_L8,.size=raw,.data=m,.filter=GPU_NEAREST};
  if(highest)*highest=top;
@@ -93,6 +110,9 @@ static bool td_release(void*p){
  TdLive **pp=td_index+td_bucket(p);
  while(*pp){TdLive*m=*pp;
   if((void*)m==p){*pp=m->next;const size_t n=m->fileBytes+sizeof(*m);td_logical-=m->sample.raw;td_resident-=n;td_active--;allocated-=n;
+#ifdef TMNX_STAGE_COLOR_CACHE
+   tmnxRenderForgetStageColor(m->colorCacheLife);
+#endif
    tmnxTextureCacheFlush(m->file,m->fileBytes);free(m->file);free(m);return true;}
   pp=&m->next;
  }

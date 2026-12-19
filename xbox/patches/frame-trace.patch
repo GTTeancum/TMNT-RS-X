@@ -1,0 +1,71 @@
+--- a/source/game.c
++++ b/source/game.c
+@@ -5327,4 +5327,8 @@
+ static bool gPauseResumePending; // (the frame that paused: its PostTick and cameras still to come, at the resume)
+ 
++#ifdef TMNX_FRAME_TRACE
++#include <tmnx-frame-trace-game.inl>
++#endif
++
+ // MainHUD.Paused = true: the pause menu open
+ static bool openPause(const Scene* scene, const Player* pl, const GameStory* story,
+@@ -5452,4 +5456,8 @@
+ 
+ 	while (!quit && aptMainLoop()) {
++#ifdef TMNX_FRAME_TRACE
++		const uint32_t traceIteration = story ? ++traceStoryIteration : 0;
++		const bool traceLoadAtEntry = needLoad;
++#endif
+ 		if (needLoad) {
+ 			needLoad = false;
+@@ -5753,4 +5761,10 @@
+ 		}
+ 
++#ifdef TMNX_FRAME_TRACE
++		TmnxFrameTraceUpdate traceUpdate = {0};
++		bool traceSceneTicked = false;
++		if (story && loaded && stageLoaded && hasLevel)
++			traceUpdate = tmnxFrameTraceStartUpdate(traceRoom(scene), traceIteration, traceLoadAtEntry);
++#endif
+ 		hidScanInput();
+ 		u32 down = hidKeysDown();
+@@ -6116,4 +6130,7 @@
+ 			scene->skipPostTick = pauseRequest;
+ 			sceneTick(scene, FRAME_TIME);
++#ifdef TMNX_FRAME_TRACE
++			traceSceneTicked = traceUpdate.accepted;
++#endif
+ 			scene->skipPostTick = false;
+ 			bool pausing = pauseRequest && !scene->frozeThisFrame;
+@@ -6275,4 +6292,15 @@
+ #endif
+ 
++#ifdef TMNX_FRAME_TRACE
++		if (story && paused)
++			tmnxFrameTraceFreeze(TMNX_FT_FREEZE_PAUSE); /* last full frame before real pause */
++		if (traceUpdate.accepted && !paused) {
++			const uint64_t drawStart = tmnxFrameTraceCounter();
++			const TmnxFrameTraceContext traceContext =
++				traceStoryContext(scene, pl, &traceUpdate, traceSceneTicked, halted || menu.open,
++				                  contextSkip, hudState);
++			tmnxFrameTraceStartDraw(&traceUpdate, &traceContext, drawStart);
++		}
++#endif
+ 		animSetSheetEvictor(evictEffectSheet);
+ 		animNextFrame();
+@@ -6365,4 +6393,7 @@
+ 		if (bottomCutscene) // (the stage's cutscenes: its card's picture, faded in and out with their context's fade)
+ 			bottomPictureFade(frontendBottomShown());
++#ifdef TMNX_FRAME_TRACE
++		tmnxFrameTraceEndDraw(actorCount);
++#endif
+ 		(void)t0;
+ 		// citro3d's measures of the last frame: CPU time building it, GPU time drawing it. Maxima start after
+@@ -6459,4 +6490,7 @@
+ 		}
+ 	}
++#ifdef TMNX_FRAME_TRACE
++	if (story) tmnxFrameTraceFreeze(TMNX_FT_FREEZE_STAGE_EXIT);
++#endif
+ 	if (paused)
+ 		pauseClose();

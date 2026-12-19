@@ -1,0 +1,92 @@
+--- a/source/frontend.c
++++ b/source/frontend.c
+@@ -30,6 +30,9 @@
+ #include "settings.h"
+ #include "titlecard.h"
+ #include "video.h"
++#if defined(TMNX_XBOX) && defined(TMNX_IGR_ACTIVE)
++#include "tmnx-igr-active.h"
++#endif
+ 
+ // The options' gameplay settings (SettingsSaveGame's statics), kept by the game's code (player.c, hud.c)
+ extern bool gGrabEscapeMash, gAutoBackAttack, gForceClassicPalette;
+@@ -2944,11 +2947,23 @@
+ {
+ 	saveIconNotify(); // (RequestSave(SettingsSaveGame): the saving icon)
+ 	FILE* f = fopen(SETTINGS_PATH, "w");
++#if defined(TMNX_XBOX) && defined(TMNX_IGR_ACTIVE)
++	if (!f) {
++		tmnxIgrAuxSaveResult(false);
++		return;
++	}
++	bool ok = true;
++	for (int i = 0; i < FILE_VALUES; i++)
++		if (fprintf(f, i + 1 < FILE_VALUES ? "%d " : "%d\n", gOptions[kFileOrder[i]]) < 0)
++			ok = false;
++	tmnxIgrAuxSaveResult(fclose(f) == 0 && ok);
++#else
+ 	if (!f)
+ 		return;
+ 	for (int i = 0; i < FILE_VALUES; i++)
+ 		fprintf(f, i + 1 < FILE_VALUES ? "%d " : "%d\n", gOptions[kFileOrder[i]]);
+ 	fclose(f);
++#endif
+ }
+ 
+ bool frontendShakingEnabled(void) { return gShakingEnabled; }
+--- a/source/save.c
++++ b/source/save.c
+@@ -6,4 +6,7 @@
+ #include <string.h>
+ #include <3ds.h>
++#if defined(TMNX_XBOX) && defined(TMNX_IGR_ACTIVE)
++#include "tmnx-igr-active.h"
++#endif
+ 
+ #include "data.h"
+@@ -112,7 +115,11 @@
+ 	// (a whole new save still beside the old one, its swap cut off: the newest, put in its place now; else the save;
+ 	// else a fresh one)
+-	if (readSave(SAVE_TMP_PATH, &gSave, true))
++	if (readSave(SAVE_TMP_PATH, &gSave, true)) {
++#if defined(TMNX_XBOX) && defined(TMNX_IGR_ACTIVE)
++		tmnxIgrAuxSaveResult(replaceSave());
++#else
+ 		replaceSave();
+-	else if (!readSave(SAVE_PATH, &gSave, false))
++#endif
++	} else if (!readSave(SAVE_PATH, &gSave, false))
+ 		saveReset(&gSave);
+ 	return &gSave;
+@@ -170,4 +177,21 @@
+ static uint32_t gSaveRequested, gSaveQueued, gSaveSuperseded;
+ static bool gSaveTicketExhausted;
++#ifdef TMNX_IGR_ACTIVE
++/* One exact ticket/result word; writer publishes after writeSave returns.
++ * Only the main thread admits new snapshots or decides a dashboard return. */
++static uint32_t gIgrSaveCompleted;
++TmnxIgrSaveGate tmnxIgrSavePreflight(void)
++{
++	uint32_t requested = gSaveRequested;
++	if (gSaveTicketExhausted || requested > (UINT32_MAX >> 1))
++		return TMNX_IGR_SAVE_FAILED;
++	if (!requested)
++		return TMNX_IGR_SAVE_READY;
++	uint32_t result = __atomic_load_n(&gIgrSaveCompleted, __ATOMIC_ACQUIRE);
++	if ((result >> 1) != requested)
++		return TMNX_IGR_SAVE_PENDING;
++	return (result & 1u) ? TMNX_IGR_SAVE_READY : TMNX_IGR_SAVE_FAILED;
++}
++#endif
+ static struct {
+ 	uint32_t ticket;
+@@ -194,4 +218,9 @@
+ 		gSaveQueueCompleted.ok = ok;
+ 	}
++#ifdef TMNX_IGR_ACTIVE
++	if (ticket <= (UINT32_MAX >> 1))
++		__atomic_store_n(&gIgrSaveCompleted, (ticket << 1) | (ok ? 1u : 0u),
++		                 __ATOMIC_RELEASE);
++#endif
+ }
+ 

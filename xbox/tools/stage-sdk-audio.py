@@ -9,9 +9,12 @@ def swap(t,a,b):
 t=swap(h.read_text(),'static KINTERRUPT InterruptObject;', '''/* Altered for original TMN3DS Xbox platform: endpoint teardown belongs to
  * the final logical owner. Do not initialize a connected interrupt twice. */
 static bool tmnxAc97Open,tmnxConnected;
+static TmnxAc97ExitReceipt tmnxAc97Receipt;
 static KINTERRUPT InterruptObject;''')
+t=swap(t,'#include <hal/audio.h>','#include <hal/audio.h>\n#include "tmnx-exit-receipts.h"')
 t=swap(t,'\tKeConnectInterrupt(&InterruptObject);', '''    tmnxConnected = KeConnectInterrupt(&InterruptObject);
-    tmnxAc97Open = true;''')
+    tmnxAc97Open = true;
+    tmnxAc97Receipt.last = TMNX_AC97_OPEN_NO_RELEASE_RESULT;''')
 t+='''
 /* NT synchronize runs on this single-processor system at the device's DIRQL. */
 static BOOLEAN NTAPI tmnxAc97Mask(PVOID arg)
@@ -42,11 +45,18 @@ int tmnxAc97Release(void)
         if ((p[0x116]&1) && (p[0x176]&1)) {
             MmLockUnlockBufferPages((PVOID)&ac97Device,sizeof(ac97Device),TRUE);
             tmnxAc97Open=false;
+            tmnxAc97Receipt.last = TMNX_AC97_RELEASE_SAW_BOTH_DCH;
             return 1;
         }
         KeDelayExecutionThread(KernelMode,FALSE,&gap);
     }
+    tmnxAc97Receipt.last = TMNX_AC97_RELEASE_NO_DCH_PROOF;
+    tmnxAc97Receipt.incompleteReleaseObserved = true;
     return 0;
+}
+TmnxAc97ExitReceipt tmnxAc97ReceiptAfterAudioClosed(void)
+{
+    return tmnxAc97Receipt; /* The final audio owner reads after close. */
 }
 '''
 (o/'hal_audio_release.c').write_text(t)

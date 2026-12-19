@@ -1,32 +1,39 @@
-/* Optional platform-only compiled palette shaders and two-lane exact
- * depth/color kernels. Never changes draw order, filtering or coverage. */
-#if defined(TMNX_RASTER_LANES) && defined(__MMX__) && (defined(__i386__) || defined(__x86_64__))
-#include <mmintrin.h>
-/* Width is a deliberate alias-safe, unaligned x86 load. Freestanding
- * NXDK must not expand this into two calls to the libc memcpy loop. */
-typedef struct __attribute__((packed,may_alias)){ __m64 value; } LanePair;
-static inline __m64 laneLoad(const uint32_t *p){return ((const LanePair *)p)->value;}
-static inline void laneStore(uint32_t *p,__m64 v){((LanePair *)p)->value=v;}
-static inline __m64 laneSelect(__m64 use,__m64 on,__m64 off){
-    return _mm_or_si64(_mm_and_si64(on,use),_mm_andnot_si64(use,off));
-}
-static inline __m64 laneLessEq(__m64 a,__m64 b,__m64 all,__m64 sign){
-    return _mm_xor_si64(_mm_cmpgt_pi32(_mm_xor_si64(a,sign),_mm_xor_si64(b,sign)),all);
-}
-/* Exact binary-alpha pass. The current renderer still advances each
- * sample through the original axis maps. Includes transparent texels
- * that must write depth when alpha test is disabled. */
-static bool laneIndex(const Draw*d,const C3D_Tex*t,const uint32_t*pal,
+#ifdef TMNX_TILE_DEPTH
+#include "depth-index.inl"
+#endif
+
+/* Both backends consume the original nearest maps. Only cooked L8 needs
+ * dictionary scratch. Nonbinary or faded palettes keep scalar shading. */
+static bool mappedIndexedPaint(const Draw*d,const C3D_Tex*t,const uint32_t*pal,
        uint32_t *color,uint32_t *z,int stride,int xl,int yt,int yb,unsigned width,
        const unsigned*xOff,bool packed,float originX,float originY,float bx,float by,
-       unsigned vDepth,unsigned zMax,unsigned alphaReq,bool useZ,bool writeC) {
-    if((unsigned)(yb-yt)>1024||width*(unsigned)(yb-yt)<768)return false;
-    for(unsigned i=0;i<256;++i){
-        unsigned a=pal[i]>>24;
-        if(a&&a!=255)return false;
-    }
-    unsigned rowMap[1024];
-    /* Complete ALL x87 work before any MMX instruction. */
+       unsigned va,uint32_t vDepth,uint32_t zMax,unsigned alphaReq,bool useZ,bool writeC
+#ifdef TMNX_TILE_DEPTH
+       ,PaintDepth *depthWork
+#endif
+) {
+    const unsigned height=(unsigned)(yb-yt);
+    if(!width||width>TMNX_INDEX_DIM||!height||height>TMNX_INDEX_DIM||width*height<768)return false;
+#if defined(TMNX_RASTER_LANES) && defined(TMNX_XBOX_MMX_KERNELS)
+    const bool lanes=va==255&&pal==palette&&paletteBinary;
+#else
+    const bool lanes=false;
+#endif
+    const TmTd *dict=td_current;
+    TmnxIndexBands *bands=NULL;
+#if !defined(TMNX_LEGACY_INDEXED_SAMPLING) && !defined(TMNX_TD_ROWS)
+    TmnxIndexBands scratch;
+    /* The resident TD loader already validates key bytes, extent and IDs.
+     * Require its power-of-two cooked L8 shape before separating the maps. */
+    const unsigned tw=t->width,th=t->height;
+    if(dict&&tw>=8&&th>=8&&tw<=TMNX_INDEX_DIM&&th<=TMNX_INDEX_DIM&&
+        !(tw&(tw-1u))&&!(th&(th-1u))&&dict->raw==tw*th&&
+        dict->shift>=3&&dict->shift<=TMNX_INDEX_LOW_BITS&&indexedBandsMap(&scratch,dict,xOff,width))
+        bands=&scratch;
+#endif
+    if(!lanes&&!bands)return false;
+    unsigned rowMap[TMNX_INDEX_DIM];
+    /* Complete all floating-point mapping before entering the integer kernel. */
     for(int y=yt;y<yb;y++){
         if(packed){
             const float dy=y+0.5f-(d->top+d->cy);
@@ -37,52 +44,73 @@ static bool laneIndex(const Draw*d,const C3D_Tex*t,const uint32_t*pal,
             rowMap[y-yt]=tiledY(sy,t->width);
         }
     }
-    const uint8_t *base=t->data;
-    const __m64 all=_mm_set1_pi32(-1),sgn=_mm_set1_pi32((int)0x80000000u);
-    const __m64 newZ=_mm_set1_pi32(vDepth),lim=_mm_set1_pi32(zMax);
-#define TMNX_LANE_INDEX(TEST,CLIP,COLOR) do { \
-    for(int y=yt;y<yb;y++){ \
-        const uint8_t*p=td_l8_row(t,packed,rowMap[y-yt]); \
-        uint32_t *dp=z+y*stride+xl,*cp=color+y*stride+xl; \
-        unsigned x=0; \
-        for(;x+1<width;x+=2){ \
-            __m64 old=TEST?laneLoad(dp+x):all; \
-            __m64 ok=TEST?laneLessEq(old,lim,all,sgn):all; \
-            uint32_t c0=pal[td_i8(p,rowMap[y-yt],xOff[x])],c1=pal[td_i8(p,rowMap[y-yt],xOff[x+1])]; \
-            __m64 pix=_mm_set_pi32(c1,c0),opaque=_mm_srai_pi32(pix,31); \
-            __m64 dz=CLIP?_mm_and_si64(ok,opaque):ok; \
-            laneStore(dp+x,(TEST||CLIP)?laneSelect(dz,newZ,TEST?old:laneLoad(dp+x)):newZ); \
-            if(COLOR)laneStore(cp+x,laneSelect(_mm_and_si64(ok,opaque),pix,laneLoad(cp+x))); \
-        } \
-        if(x<width&&(!TEST||dp[x]<=zMax)){ \
-            const uint32_t src=pal[td_i8(p,rowMap[y-yt],xOff[x])];const bool opaque=src>>24; \
-            if(!CLIP||opaque){dp[x]=vDepth;if(COLOR&&opaque)cp[x]=src;} \
-        } \
-    } \
-}while(0)
-#define TMNX_LANE_CLIP(TEST,COLOR) do {if(alphaReq){TMNX_LANE_INDEX(TEST,1,COLOR);}else{TMNX_LANE_INDEX(TEST,0,COLOR);}}while(0)
-    if(useZ){if(writeC){TMNX_LANE_CLIP(1,1);}else{TMNX_LANE_CLIP(1,0);}}
-    else {if(writeC){TMNX_LANE_CLIP(0,1);}else{TMNX_LANE_CLIP(0,0);}}
-#undef TMNX_LANE_CLIP
-#undef TMNX_LANE_INDEX
-    _mm_empty();
+#ifdef TMNX_TILE_DEPTH
+#if defined(TMNX_COOKED_BAND_SWEEP) && defined(TMNX_RASTER_LANES) && defined(TMNX_XBOX_MMX_KERNELS)
+    if(lanes&&bands&&writeC&&depthWork->ranges){
+        /* Exactly the already-admitted binary palette and same two authored
+         * integer maps; no texture/palette memoization across draws. */
+        const DepthMappedIndex m={.clip=depthWork->clip,.ranges=depthWork->ranges,
+            .tex=t->data,.dict=dict,.pal=pal,.xOff=xOff,.rowMap=rowMap,.bands=bands,
+            .color=color,.z=z,.stride=(unsigned)stride,.alphaReq=alphaReq,.depth=vDepth,
+            .zMax=zMax,.writeC=writeC,.lanes=lanes};
+        if(paintIndexedBandSweep(&m,depthWork->plan,depthWork->mode)){
+            depthWork->handled=true;
+            return true;
+        }
+    }
+#endif
+    const unsigned oldFlags=(useZ?TMNX_ZTEST:0u)|TMNX_ZWRITE;
+    if(depthWork->ranges&&depthWork->mode!=TMNX_ZUNKNOWN&&
+        (depthWork->plan.mixed||depthWork->plan.flags!=oldFlags)){
+        uint32_t mod[256];
+        if(va!=255){
+            for(unsigned i=0;i<256;i++)mod[i]=sourceModAlpha(pal[i],va);
+            pal=mod;
+        }
+        const DepthMappedIndex m={.clip=depthWork->clip,.ranges=depthWork->ranges,
+            .tex=t->data,.dict=dict,.pal=pal,.xOff=xOff,.rowMap=rowMap,.bands=bands,
+            .color=color,.z=z,.stride=(unsigned)stride,.alphaReq=alphaReq,.depth=vDepth,
+            .zMax=zMax,.writeC=writeC,.lanes=lanes};
+        paintDepthIndex(&m,depthWork->plan,depthWork->mode);
+        depthWork->handled=true;
+        return true;
+    }
+    /* No extra benefit: keep the existing whole-draw loop. Only the
+       untested, zero-threshold case is a guaranteed complete fill. */
+    if(depthWork->ranges)depthWork->full=!useZ&&!alphaReq;
+#endif
+#if defined(TMNX_RASTER_LANES) && defined(TMNX_XBOX_MMX_KERNELS)
+    if(lanes){
+        tmnxMmxIndexed(t->data,dict,pal,color+yt*stride+xl,z+yt*stride+xl,
+            (unsigned)stride,width,height,xOff,rowMap,bands,
+#ifdef TMNX_TILE_DEPTH
+            0,
+#endif
+            vDepth,zMax,alphaReq,useZ,writeC);
+        return true;
+    }
+#endif
+    if(!bands)return false;
+    uint32_t mod[256];
+    if(va!=255){
+        for(unsigned i=0;i<256;i++)mod[i]=sourceModAlpha(pal[i],va);
+        pal=mod;
+    }
+    for(unsigned y=0;y<height;y++){
+        const unsigned low=indexedBandsRow(bands,dict,rowMap[y]);
+        uint32_t *cp=color+((unsigned)yt+y)*(unsigned)stride+(unsigned)xl;
+        uint32_t *dp=z+((unsigned)yt+y)*(unsigned)stride+(unsigned)xl;
+        for(unsigned x=0;x<width;x++){
+            if(useZ&&dp[x]>zMax)continue;
+            const uint32_t src=pal[indexedBandsSample(bands,low,x)];
+            const unsigned a=src>>24;
+            if(a<alphaReq)continue;
+            dp[x]=vDepth;
+            if(writeC&&a)cp[x]=a==255?src:blendNormal(src,cp[x]);
+        }
+    }
     return true;
 }
-static void laneDepthSpan(uint32_t *z,unsigned n,uint32_t lim,uint32_t depth,bool test){
-    unsigned i=0;
-    if(n>=12){
-        const __m64 sgn=_mm_set1_pi32((int)0x80000000u),all=_mm_set1_pi32(-1);
-        const __m64 v=_mm_set1_pi32(depth),max=_mm_set1_pi32(lim);
-        if(test)for(;i+1<n;i+=2){
-            const __m64 old=laneLoad(z+i);
-            laneStore(z+i,laneSelect(laneLessEq(old,max,all,sgn),v,old));
-        }else for(;i+1<n;i+=2)laneStore(z+i,v);
-        _mm_empty();
-    }
-    if(test)for(;i<n;i++) {if(z[i]<=lim)z[i]=depth;}
-    else for(;i<n;i++)z[i]=depth;
-}
-#endif
 
 #ifdef TMNX_SHADER_TABLE
 typedef struct {uint32_t color;uint16_t pre[4];uint8_t factor[4];} IndexShader;
@@ -100,6 +128,17 @@ static inline uint32_t tableBlend(const IndexShader *c,uint32_t dst){
 /* Dynamic nearest-P8 shader table: a palette index in a particular
    draw always maps to the same min/max-tested RGBA and factors. Linear
    filtering operates before shading and is never moved into this table. */
+/* The guarded full-tint path repeats the original shader row formula
+   exactly. Do not substitute nearestPaint's stepped-X sampler. */
+#if defined(TMNX_FLAT_SHADOW_LANES) && defined(TMNX_XBOX_MMX_KERNELS) && !defined(TMNX_TD_ROWS)
+static inline unsigned indexedShaderRow(const Draw*d,const C3D_Tex*t,int y,
+       float originX,float originY,float bx,float by,bool packed){
+    const float dy=y+0.5f-(d->top+d->cy);
+    const float u=(dy+d->cy)/d->h;
+    return packed?tiledX(clampIndex(fixed(originX+bx*u)>>16,t->width)):
+                  tiledY(clampIndex(fixed(originY+by*u)>>16,t->height),t->width);
+}
+#endif
 static bool indexedShaderPaint(const Draw*d,const C3D_Tex*t,const uint32_t*pal,uint32_t *color,uint32_t *z,int stride,
        int xl,int xr,int yt,int yb,float originX,float originY,float ax,float bx,float ay,float by,
        unsigned weight,uint32_t vDepth,bool doTest,bool writeZ,bool writeC){
@@ -122,6 +161,23 @@ static bool indexedShaderPaint(const Draw*d,const C3D_Tex*t,const uint32_t*pal,u
         off[x]=packed?tiledY(clampIndex(fixed(originY+ay*u)>>16,t->height),t->width):
                       tiledX(clampIndex(fixed(originX+ax*u)>>16,t->width));
     }
+#if defined(TMNX_FLAT_SHADOW_LANES) && defined(TMNX_XBOX_MMX_KERNELS) && !defined(TMNX_TD_ROWS)
+    /* Both original plain-black shadow passes. No role name, asset-name,
+       coverage reuse or second-pass elision. Nonzero threshold 1 is exact
+       from unmodified raw palette alpha for vertex multipliers >= 128. */
+    const unsigned va=d->tint.corners[0].color>>24;
+    if(normal&&writeZ&&color&&z&&color!=z&&s.depth&&height<=1024&&n>=8&&
+       weight==255&&s.tint==C2D_TintSolid&&(d->tint.corners[0].color&0x00ffffffu)==0&&
+       va>=128&&va<255&&s.alpha&&s.aFunc==GPU_GREATER&&s.aRef==0&&
+       !(s.env[4].rgbFunc|s.env[4].alphaFunc|s.env[5].rgbFunc|s.env[5].alphaFunc)&&
+       ((writeC&&s.zFunc==GPU_GREATER)||(!writeC&&s.zFunc==GPU_ALWAYS))){
+        unsigned rows[1024];
+        for(int y=yt;y<yb;y++)rows[y-yt]=indexedShaderRow(d,t,y,originX,originY,bx,by,packed);
+        tmnxMmxFlatShadow(t->data,td_current,pal,color+yt*stride+xl,z+yt*stride+xl,
+            (unsigned)stride,n,height,off,rows,vDepth,zMax,va,useZ,writeC);
+        return true;
+    }
+#endif
     IndexShader tbl[256];
     bool seen[256]={0};
     const uint32_t tint=d->tint.corners[0].color;
