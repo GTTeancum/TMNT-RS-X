@@ -1,0 +1,98 @@
+name: Package TMNT Python installer
+on:
+  push:
+    branches: [wip/tmnt-python-onefile]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Validate the Python GUI and asset ZIP
+        env:
+          TMNT_GUI_SMOKE: '1'
+        run: python xbox/tools/installer_test.py -v
+      - name: Freeze the same Tk script as one console-free executable
+        run: |
+          python -m pip install "pyinstaller==6.22.3"
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TMNT-RS-X-Installer xbox/tools/installer.py
+      - name: Prepare synthetic installer input
+        run: |
+          @'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "xbox/tools")
+          from installer import REQUIRED
+          root = Path("installer-smoke")
+          (root / "game").mkdir(parents=True)
+          for name in (*REQUIRED, "stage/a_long_asset_filename_over_the_old_FATX_limit_for_this_test.bin"):
+              target = root / "data" / name
+              target.parent.mkdir(parents=True, exist_ok=True)
+              target.write_bytes(("fixture: " + name).encode())
+          '@ | python -
+      - name: Validate the Windows GUI executable
+        shell: powershell
+        run: |
+          $path = (Resolve-Path 'dist/TMNT-RS-X-Installer.exe').Path
+          $bytes = [IO.File]::ReadAllBytes($path)
+          $pe = [BitConverter]::ToInt32($bytes, 60)
+          if ([BitConverter]::ToUInt16($bytes, $pe+4) -ne 0x8664 -or
+              [BitConverter]::ToUInt16($bytes,$pe+24+68) -ne 2) {
+            throw 'Expected an x64 Windows GUI executable, not a console executable.'
+          }
+          $source = (Resolve-Path 'installer-smoke/data').Path
+          $game = (Resolve-Path 'installer-smoke/game').Path
+          $originalPath = $env:PATH
+          try {
+            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+            $process = Start-Process -FilePath $path -WorkingDirectory $game -PassThru
+          } finally { $env:PATH = $originalPath }
+          try {
+            $window = $null
+            for ($i = 0; $i -lt 30 -and !$window; $i++) {
+              Start-Sleep -Seconds 1
+              $window = Get-Process -Name 'TMNT-RS-X-Installer' -ErrorAction SilentlyContinue |
+                Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like 'TMNT:*Asset Installer' } |
+                Select-Object -First 1
+            }
+            if (!$window) { throw 'The frozen app did not show the expected Tk window.' }
+            $keyboard = New-Object -ComObject WScript.Shell
+            if (!$keyboard.AppActivate($window.Id)) { throw 'Could not activate the Tk window.' }
+            Start-Sleep -Milliseconds 300
+            Set-Clipboard -Value $source
+            $keyboard.SendKeys('^a^v{TAB}{TAB}')
+            Start-Sleep -Milliseconds 300
+            Set-Clipboard -Value $game
+            $keyboard.SendKeys('^a^v{TAB}{TAB} ')
+            $archive = Join-Path $game 'TMNT/assets.zip'
+            for ($i = 0; $i -lt 30 -and !(Test-Path $archive); $i++) { Start-Sleep -Seconds 1 }
+            if (!(Test-Path $archive)) { throw 'The frozen GUI did not create its verified ZIP.' }
+          } finally {
+            Get-Process -Name 'TMNT-RS-X-Installer' -ErrorAction SilentlyContinue |
+              Where-Object { $_.Path -eq $path } | Stop-Process -ErrorAction SilentlyContinue
+          }
+          Get-FileHash -Algorithm SHA256 $path
+      - name: Validate the frozen GUI's actual archive
+        run: |
+          @'
+          from pathlib import Path
+          from zipfile import ZIP_STORED, ZipFile
+          root = Path("installer-smoke")
+          data = root / "data"
+          expected = {p.relative_to(data).as_posix():p.read_bytes() for p in data.rglob("*") if p.is_file()}
+          with ZipFile(root / "game" / "TMNT" / "assets.zip") as z:
+              assert z.testzip() is None and set(z.namelist()) == set(expected)
+              for entry in z.infolist():
+                  assert entry.compress_type == ZIP_STORED and z.read(entry) == expected[entry.filename]
+          '@ | python -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TMNT-RS-X-Installer-Win64
+          path: dist/TMNT-RS-X-Installer.exe
+          if-no-files-found: error
+          retention-days: 1
