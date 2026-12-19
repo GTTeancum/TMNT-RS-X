@@ -8,6 +8,7 @@ marvel_arcade_enemy_speed.c
 marvel_arcade_energy_regen.c
 marvel_arcade_freeplay_continues.c
 marvel_arcade_launch_local.c
+marvel_arcade_live_profiles.c
 marvel_arcade_modifiers.c
 marvel_arcade_same_picks.c
 marvel_arcade_score_credit.c
