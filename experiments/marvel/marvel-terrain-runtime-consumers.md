@@ -1,0 +1,12 @@
+# Marvel floor consumers and terminal height runs
+
+Static source comparison only. This supplements the terrain storage audit with implementation boundaries. No runtime verification.
+
+- Use one typed floor lookup for the existing opted-in body and placement owners. Wall repositioning can terminate its sweep on the source Invalid result. Empty and an actual zero-height row are different outcomes, and inability to bind the source provider is not one of them. Hero activation, throws, projectile placement and climb-out also consume this lookup. Scalar consumers do not need additional data or identity machinery.
+- Apply the terrain search to player spawn selection, not wave pools. Direct positioning and qualifying authored points precede placement near an active player; the terrain sweep is a fallback. When exhausted, it supplies the saved candidate rather than cancelling player creation. Keep the existing native player admission after that position is chosen.
+- Consume an already-found terminal run in the terrain generator before ending the column. The current isolated preparation code exits before consuming it; this can discard the terminal slope flag on a world row and omit screen-space values for the traversed rows. The numeric height sentinel is not the Invalid result object. No new packed screen plane is justified by that discrepancy alone.
+- Keep collision observations and outside-scene notifications separate. The latter occur after the entire visibility pass and before link updates, using the retained collision bounds or an explicit override. Per-actor movement dirtiness is sticky until that later link phase, and an admitted actor can receive the second notification even if the first changed its state. A product owner must provide those semantics and safe receiver lifetime before wiring it; the native per-actor visibility callback is not an equivalent hook.
+
+Spawn point seats are effective runtime values, not a separate field in the authored point record. The native carrier can represent the signed value and position already. Bind the actual initialized room ordering and seat identity; a missing seat is not player zero. A listed spawn at the origin remains a real point even though an explicit zero position has special meaning to the caller. Do not let native over-limit truncation or fallback room assignment stand in for the source room's authored list.
+
+TMNT's default paths remain unchanged. Nothing in this note establishes a complete runtime adapter or a passing build.
