@@ -1,0 +1,8 @@
+# Ordinary Enemy callbacks and native room replacement
+
+Static compatibility boundary. No gameplay hook or new scheduler.
+
+- The native ordinary room-exit callback schedules a fade and switch. Scene/actor tick returns before the existing game loop commits that switch. The ordinary committed switch reinitializes Player storage, not the Level-owned Enemy allocation. Therefore this verified callback alone does not synchronously replace the ordinary Enemy receiving a status update.
+- A narrowly qualified local HP change on an ordinary native Enemy uses its own HP and existing HP-changed hook; the checked ordinary hook does not reclaim or reuse the Enemy. An already verified distinct same-scene FX pool likewise does not select the living Enemy as its pooled member. Verify actual pool binding and callback types before invoking spawn. The generic native FX function checks the returned kind after pool spawn has already done reset/registration, so a lookalike path plus that late check is insufficient.
+- Do not infer a guarantee for full Burning detonation or radius HealthRegen. Burning can call actual direct attack and damage-result listeners inline; the radius heal can invoke additional actor virtuals. The reachable listener, recipient and authored FX scopes are not closed by the ordinary room-request proof. Likewise row removal is possible even when the Enemy itself is never replaced; keep the separate row-retention requirement.
+- Reuse the real native scene and actor owners. Do not enable abbreviated status variants by skipping unverified detonation, radius recipients or authored FX. No product binding, build, or test.
