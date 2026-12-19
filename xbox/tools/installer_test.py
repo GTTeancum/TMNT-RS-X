@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Synthetic assets only; verify the installer and optional real Tk workflow."""
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main, mock, skipUnless
 from zipfile import ZIP_STORED, ZipFile
@@ -27,7 +27,7 @@ class InstallerTests(TestCase):
     def setUp(self):
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.source = self.root / "TMN3DS"
         self.content = _fixture(self.source)
         self.game = self.root / "Game"
@@ -117,7 +117,7 @@ class InstallerTests(TestCase):
         for name in ("bad/café.bin", "bad/colon:stream", "bad/space . ",
                      "x" * 256, "bad/dir\\file", "bad\x1b/file"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unsupported"):
-                installer._archive_path(Path(name))
+                installer._archive_path(PurePosixPath(name))
         self.assertEqual(installer._archive_path(Path("a/file (using long names).bin")),
                          "a/file (using long names).bin")
 
