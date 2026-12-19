@@ -1,0 +1,10 @@
+# Room initialization, clip playback and sheet admission
+
+Static source comparison; no behavior is enabled.
+
+- **Whole-room order matters before filtering.** The selected Scene clears its discovery registry and binds its ordered non-null objects before initializing the Playfield. The Playfield inserts its ambient overlays and visits its layers. The object layer initializes only uninitialized objects. Difficulty and mode removals occur afterward, so filtering before initialization is not equivalent.
+- **Keep attack timing on the Character.** Initialize the nullable timer before damage, homing and animation playback. On update, retain the original attack, animator and clip; let antic callbacks run, then reread the live timer. Expiry calls recovery and plays the captured clip without reselecting it or clearing the timer early. Ordinary Stop clears the timer even when the attack continues. No second clock is needed.
+- **Decide replay after callbacks.** Use the resolved numeric clip rather than native by-name playback. The original can publish a first frame and call back synchronously during clip selection, so compare the live ordinal against the original old ordinal afterward to decide replay, then assign speed. Cross-set callback reentry still needs a retained originating message span; native frame retention alone does not establish it.
+- **Admit the real texture variant.** Stock preload can look up the first same-name clip again, and its ordinal path only requests variant zero. The native rotated/reflected draw path also defaults to variant zero. Texture variant and palette row are separate. Validate the actual variant, frame, piece and sheet range using the existing owners. A deliberately blank frame and a frame whose source texture is missing can produce the same packed no-piece marker; retain authored provenance rather than assuming either case. A queue receipt is not decode completion or durable residency.
+
+Original notes only. No builds, tests, assets, or recovered source.
