@@ -1,0 +1,11 @@
+# Marvel status retirement and ordinary enemy KO
+
+Verified by static comparison. This is not wired into either build.
+
+- **Cold reset is silent.** The existing actor and component reset work precedes clearing the status list. The list is cleared even when the actor is not yet initialized. Do not dispatch end callbacks there. The initialized-only tail separately clears retained presentation and damage references.
+- **Ordinary removal is callback-first.** Find the first entry of the requested type, invoke the end callback with that entry still installed, then remove that exact object. Do not look up the type again after the callback. Death's bulk removal walks positions in reverse and applies the ordinary removal policy; it is not the cold-reset operation or a snapshot. Authored events can dispatch inline on the end path, so don't defer callbacks or reuse storage before they return. No concrete nested status mutation has been established.
+- **Ordinary enemy KO is not a global death hook.** The first conditional wave deactivation is before StartDeath, and death presentation follows it. The Enemy override performs base Character status cleanup before a second conditional wave deactivation; the first write does not prove that a later condition is unchanged. In native `source/enemy.c`, the candidate for the product-specific ordinary constructor is between the existing wave write (around 1384–1385) and death FX (1386), after confirming subtype dispatch actually reaches that constructor. This corrects any earlier recommendation to clear before the first wave write.
+- **Keep separate owners.** Boss, motorcycle, clone, portal, breakable and Player paths do not prove the ordinary constructor sequence. Share the Character status cleanup implementation only at separately verified life-cycle call sites. Don't intercept every HP-zero change, death visual, state number, or pool return. A pit kill needs no second hook when normal dispatch already reaches the proven constructor.
+- **End versus detach.** Burning's end hook stops its retained active effect and clears its owning references. That does not itself establish an explicit unlink of the stopped effect's parent. Lifetime safety for the native FX link must be handled only at a proven ownership boundary, not folded into cold status reset.
+
+No code change, build, or test.
