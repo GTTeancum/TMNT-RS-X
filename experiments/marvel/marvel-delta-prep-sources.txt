@@ -1,6 +1,7 @@
 # Input-side projectors only. Do not link these into the Xbox executable.
 # Leaf prep sources consume the existing authorized typed reader/asset exporter:
 marvel_extension_project.c
+marvel_stage_list_prep.c
 marvel_spawn_recipe_project.c
 marvel_delta_vault_catalog.c
 marvel_vault_item_metadata.c
